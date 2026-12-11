@@ -1,0 +1,93 @@
+globalThis.RoundsCatalog = {
+  sources: {
+    historic: {
+      title: 'НФП-87 · глава 1, пункт 6',
+      url: 'https://obg-19.narod.ru/literatura/nvp/nfp1987.pdf#page=7',
+      note: 'В советском наставлении предлагали заниматься систематически и распределять нагрузку по дням недели. Отсюда взят принцип планирования. Упражнения и дозировка в приложении подобраны отдельно.',
+    },
+    modern: {
+      title: 'ACSM · обзор исследований, 2026',
+      url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/',
+      note: 'Обзор 137 систематических обзоров: у здоровых взрослых занятия с сопротивлением в среднем увеличивали силу. Для максимальной силы преимущество чаще давала более высокая нагрузка относительно возможностей человека. Именно этот домашний комплекс в обзоре не проверяли.',
+    },
+  },
+  items: [
+    {
+      id: 'march', group: 'warmup', name: 'Шаг на месте', load: 'Без веса',
+      tip: 'Шагай на месте в удобном темпе, поочерёдно поднимая стопы.',
+      why: 'Спокойное начало: можно войти в ритм перед силовой частью.',
+      demo: 'https://ca.physitrack.com/home-exercise-video/march-on-spot',
+      work: 60, min: 1, max: 1, sets: 1, rest: 0,
+    },
+    {
+      id: 'boxer-step', group: 'sport', name: 'Боксёрский шаг на месте', load: 'Без веса',
+      tip: 'Слегка согни колени и в ровном ритме переноси вес с одной стопы на другую. Движения небольшие, руки расслаблены.',
+      why: 'Раунд на ритм и координацию: стопы попеременно принимают вес тела, а корпус сохраняет равновесие.',
+      demo: 'https://famme.com/blogs/trening/boxer-shuffle-en',
+      work: 30, min: 1, max: 3, sets: 2, rest: 30,
+    },
+    {
+      id: 'side-step', group: 'sport', name: 'Шаг в сторону', load: 'Без веса',
+      tip: 'Положи руки на пояс. Коснись пола стопой сбоку и вернись. Чередуй стороны, держи таз ровно.',
+      why: 'Тренируешь равновесие на опорной ноге, пока вторая нога движется в сторону.',
+      demo: 'https://au.physitrack.com/home-exercise-video/side-steps---movement-control',
+      work: 30, min: 1, max: 3, sets: 2, rest: 30,
+    },
+    {
+      id: 'cross-march', group: 'warmup', name: 'Шаг с подъёмом руки', load: 'Без веса',
+      tip: 'На месте поднимай колено и противоположную руку. Опусти их вместе и смени сторону. Двигайся медленно.',
+      why: 'Отрабатываешь согласованное движение рук и ног при смене опоры.',
+      demo: 'https://uk.physitrack.com/home-exercise-video/marching-on-spot-with-arms',
+      work: 30, min: 1, max: 3, sets: 2, rest: 30,
+    },
+    {
+      id: 'goblet-squat', group: 'strength', name: 'Присед с гирей у груди', load: '1 гиря · 12 кг',
+      tip: 'Держи гирю двумя руками близко к груди. Присядь на удобную глубину и встань; колени направляй туда же, куда смотрят стопы.',
+      why: 'Мышцы ног и ягодиц разгибают колени и тазобедренные суставы под весом гири.',
+      demo: 'https://au.physitrack.com/home-exercise-video/kettlebell-goblet-squat',
+      min: 5, max: 10, sets: 2, rest: 90, secondsPerRep: 4,
+    },
+    {
+      id: 'deadlift', group: 'strength', name: 'Тяга гири с пола', load: '1 гиря · 12 кг',
+      tip: 'Поставь гирю между стопами. Отведи таз назад, возьми рукоять двумя руками и встань. Тем же путём верни гирю на пол.',
+      why: 'Ягодицы и задняя поверхность бедра работают при разгибании таза. Сравнивай подходы с одинаковой амплитудой.',
+      demo: 'https://www.nasm.org/resource-center/exercise-library/kettlebell-deadlift',
+      min: 5, max: 10, sets: 2, rest: 90, secondsPerRep: 4, harder: 'double-deadlift',
+    },
+    {
+      id: 'double-deadlift', group: 'strength', name: 'Тяга двух гирь с пола', load: '2 гири · по 12 кг',
+      tip: 'Гири по бокам от стоп. Отведи таз назад, согни колени и возьмись за обе рукояти. Встань и плавно поставь гири на пол.',
+      why: 'В руках суммарно 24 кг вместо 12. При подъёме ногам и ягодицам приходится преодолевать большее сопротивление.',
+      demo: 'https://exrx.net/WeightExercises/Kettlebell/KBDeadlift',
+      min: 4, max: 8, sets: 2, rest: 120, secondsPerRep: 4,
+    },
+    {
+      id: 'row', group: 'strength', name: 'Тяга гири к поясу', load: '1 гиря · 12 кг',
+      tip: 'Выставь одну ногу вперёд, наклонись и обопрись предплечьем на своё бедро. Другой рукой тяни гирю к боку, не разворачивая корпус. Смени сторону.',
+      why: 'Мышцы спины и рук тянут гирю к корпусу. Правая и левая сторона выполняют одинаковую работу по очереди.',
+      demo: 'https://www.repcountapp.com/exercises/kettlebell-row',
+      min: 5, max: 10, sets: 2, rest: 90, secondsPerRep: 4, side: true,
+    },
+    {
+      id: 'knee-pushup', group: 'strength', name: 'Отжимание с колен', load: 'Без веса',
+      tip: 'Опирайся на ладони и колени. Сохраняя прямую линию от головы до колен, плавно опусти грудь к полу и оттолкнись.',
+      why: 'Грудь и трицепсы поднимают часть веса тела. Опора на колени делает движение легче, чем вариант на носках.',
+      demo: 'https://www.muscleandstrength.com/exercises/knee-pushups.html',
+      min: 4, max: 10, sets: 2, rest: 90, secondsPerRep: 4, harder: 'pushup',
+    },
+    {
+      id: 'pushup', group: 'strength', name: 'Отжимание от пола', load: 'Без веса',
+      tip: 'Опирайся на ладони и носки. Опускай грудь к полу и выжимай себя вверх, сохраняя корпус и ноги на одной линии.',
+      why: 'При опоре на носки руки принимают большую долю веса тела, чем при отжимании с колен.',
+      demo: 'https://www.muscleandstrength.com/exercises/push-up.html',
+      min: 4, max: 10, sets: 2, rest: 90, secondsPerRep: 4,
+    },
+    {
+      id: 'lateral-raise', group: 'strength', name: 'Подъём гантелей в стороны', load: '2 гантели · по 2 кг',
+      tip: 'Встань, слегка согни локти. Плавно подними гантели через стороны не выше плеч и так же плавно опусти.',
+      why: 'Дельтовидные мышцы поднимают руки в стороны. Здесь даже короткое движение должно оставаться управляемым, без раскачки.',
+      demo: 'https://www.muscleandstrength.com/exercises/dumbbell-lateral-raise.html',
+      min: 6, max: 12, sets: 2, rest: 60, secondsPerRep: 4,
+    },
+  ],
+};
