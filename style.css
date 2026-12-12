@@ -201,6 +201,19 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
 .block-main { display: flex; flex-direction: column; align-items: flex-start }
 .block-main .block-title { font-weight: 740; font-size: clamp(1.02rem,1.55vw,1.22rem); line-height: 1.28; letter-spacing: -.019em; overflow-wrap: anywhere }
 .transition-note { margin-top: 12px }
+.routine-list { max-width: 760px; border-top: 1px solid var(--line) }
+.routine { border-bottom: 1px solid var(--line) }
+.routine-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding-block: 18px }
+.routine-head strong, .routine-head .dose { display: block }
+.routine-head strong { font-size: clamp(1.2rem, 3vw, 1.65rem); line-height: 1.25; letter-spacing: -.02em }
+.routine-head .dose { margin-top: 4px; font-variant-numeric: tabular-nums }
+.routine-body { padding-block: 2px 24px }
+.routine-body > p + p { margin-top: 8px }
+.routine-subtitle { margin: 22px 0 8px; font-size: 1.08rem }
+.routine-form { margin-top: 18px }
+.routine-confirm { gap: 10px; align-items: flex-start; max-width: 65ch; margin-bottom: 12px; border: 0; cursor: pointer }
+.routine-confirm input { margin: 2px 0 0 }
+.routine-list + .text-btn { margin-top: 18px }
 .sources { padding-top: 11px; border-top: 1px solid #becab6 }
 .sources summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font-size: .9rem; font-weight: 750 }
 .sources[open] summary .icon { transform: rotate(180deg) }
@@ -222,6 +235,7 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
   .week-controls .icon-button { width: 32px; height: 36px }
 }
 @media (hover: hover) { .icon-button:hover:not(:disabled) { background: var(--tint) } }
+@media (min-width: 761px) and (max-width: 940px) { .header-mark { display: none } }
 .page-head { margin: 0 0 clamp(20px,3vw,32px) }
 .page-head > .subtle { max-width: 62ch; font-size: .99rem }
 .page-head > .text-btn { margin-bottom: 9px }

@@ -57,8 +57,9 @@
       const result = session.results?.find(row => row.id === item.id);
       if (!result && !target) continue;
       const goal = Math.max(item.min, Math.min(item.max, target?.reps ?? reps));
-      sets = target?.sets ?? sets;
-      const full = result && result.sets >= sets && result.reps >= goal;
+      const targetSets = target?.sets ?? sets;
+      sets = Math.min(item.sets, targetSets);
+      const full = result && result.sets >= targetSets && result.reps >= goal;
       reps = goal;
       if (result?.effort === 'hard') {
         reps = Math.max(item.min, Math.min(goal, result.reps || goal) - 1);
@@ -104,7 +105,7 @@
     let selected = item;
     let dose = strengthDose(item, history);
     let reason = dose.reason;
-    if (dose.atLimit && known.has(item.harder) && byId.has(item.harder)) {
+    if (dose.atLimit && known?.has(item.harder) && byId.has(item.harder)) {
       selected = byId.get(item.harder);
       dose = strengthDose(selected, history);
       reason = 'Базовый вариант дважды дался легко на верхней границе. Следующий знакомый вариант. ' + dose.reason;
@@ -113,37 +114,72 @@
     const rest = selected.rest || 0;
     const work = dose.reps * (selected.secondsPerRep || 4) * (selected.side ? 2 : 1);
     const block = {id: selected.id, sets, reps: dose.reps, work, rest, seconds: work * sets + rest * (sets - 1), reason};
-    if (dose.atLimit) block.limit = selected.harder
+    if (dose.atLimit) block.limit = known && selected.harder
       ? 'Достигнута верхняя граница. Сохрани этот объём или отметь уже освоенный вариант в настройках.'
       : 'Достигнута верхняя граница. Сохрани этот объём.';
     return block;
   }
 
   function strengthDay(bases, done) {
-    const lowerIds = ['goblet-squat', 'deadlift', 'double-deadlift'];
+    const lowerIds = ['goblet-squat', 'deadlift', 'double-deadlift', 'split-squat'];
     const lower = bases.filter(item => lowerIds.includes(item.id));
     const upper = bases.filter(item => !lowerIds.includes(item.id));
-    if (!lower.length || !upper.length) return bases.slice(0, 3);
+    if (!lower.length || !upper.length) {
+      if (bases.length <= 3) return bases;
+      return [0, 1, 2].map(n => bases[(done * 3 + n) % bases.length]);
+    }
     // Alternate squat/hinge and row/push. The light dumbbell exercise appears on both days.
-    const day = done % 2;
-    const main = [lower[day % lower.length]];
+    const main = [lower[done % lower.length]];
     if (upper.length <= 2) return main.concat(upper);
     const assist = upper.find(item => item.id === 'lateral-raise');
     const lifts = upper.filter(item => item !== assist);
-    main.push(lifts[day % lifts.length], assist || lifts[(day + 2) % lifts.length]);
+    main.push(lifts[done % lifts.length], assist || lifts[(done + 2) % lifts.length]);
     return main;
   }
 
+  function pastSessions(state, date) {
+    return (state.history || []).filter(entry => entry.date < date).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function buildRoutine(routineId, date, byId, past, schedule) {
+    const template = globalThis.RoundsCatalog.routines?.find(r => r.id === routineId);
+    if (!template) return null;
+    const blocks = [];
+    for (const slot of template.slots) {
+      const base = byId.get(slot.id);
+      if (!base) return null;
+      const item = {...base, ...slot};
+      blocks.push(item.group === 'strength' ? strengthBlock(item, null, byId, past) : timedBlock(item));
+    }
+    const seconds = blocks.reduce((sum, block) => sum + block.seconds, 0) + transition * (blocks.length - 1);
+    if (!blocks.length || seconds > limitSeconds) return null;
+    const why = schedule.moved ? 'Предыдущая силовая осталась без записи. Комплекс перенесён на этот день.'
+      : 'В силовые дни дневник повторяет выбранный комплекс и учитывает результаты прошлых подходов.';
+    return {date, kind: 'strength', routine: template.id, title: template.name, why,
+      nextStrength: schedule.next, minutes: Math.ceil(seconds / 60), seconds, transition, blocks};
+  }
+
+  function routinePlan(state, routineId, date = todayKey(), asOf = todayKey()) {
+    const past = pastSessions(state, date);
+    const schedule = routine(state, date, asOf, past);
+    const byId = new Map(globalThis.RoundsCatalog.items.map(item => [item.id, item]));
+    return buildRoutine(routineId, date, byId, past, schedule);
+  }
+
   function plan(state, date = todayKey(), asOf = todayKey()) {
-    const history = [...(state.history || [])].sort((a, b) => a.date.localeCompare(b.date));
-    const saved = history.find(entry => entry.date === date);
+    const saved = state.history?.find(entry => entry.date === date);
     if (saved?.plan) return saved.plan;
-    const past = history.filter(entry => entry.date < date);
-    const {kind: planned, next, done, moved} = routine(state, date, asOf, past);
+    const past = pastSessions(state, date);
+    const schedule = routine(state, date, asOf, past);
+    const {kind: planned, next, done, moved} = schedule;
     const kind = saved?.kind || planned;
     const items = globalThis.RoundsCatalog.items;
     const byId = new Map(items.map(item => [item.id, item]));
     const known = new Set(state.known || []);
+    if (kind === 'strength' && state.routine) {
+      const named = buildRoutine(state.routine, date, byId, past, schedule);
+      if (named && named.blocks.every(block => known.has(block.id))) return named;
+    }
     const active = items.filter(item => known.has(item.id));
     const warmup = active.find(item => item.group === 'warmup');
     const sports = active.filter(item => item.group === 'sport');
@@ -164,7 +200,9 @@
       for (const item of strengthDay(bases, done)) include(strengthBlock(item, known, byId, past));
       if (sports.length) include(timedBlock(sports[done % sports.length]));
     } else if (currentKind === 'light') {
-      for (const item of sports.slice(0, 2)) include(timedBlock(item));
+      for (let i = 0; i < Math.min(2, sports.length); i++) {
+        include(timedBlock(sports[(Math.max(0, done - 1) + i) % sports.length]));
+      }
     }
     const titles = {strength: 'Силовая тренировка', light: 'Лёгкое движение', rest: 'День отдыха'};
     let why;
@@ -184,5 +222,5 @@
     return Array.from({length: 7}, (_, i) => plan(state, addDays(monday, i), asOf));
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, week};
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week};
 })();
