@@ -236,5 +236,33 @@
     return phases;
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases};
+  const russianPlural = new Intl.PluralRules('ru');
+  function spokenCount(n, one, few, many) {
+    const forms = {one, few, many};
+    return n + ' ' + forms[russianPlural.select(n)];
+  }
+
+  function spokenTime(seconds) {
+    const n = Math.ceil(seconds);
+    if (n >= 60 && n % 60 === 0) return spokenCount(n / 60, 'минута', 'минуты', 'минут');
+    return spokenCount(n, 'секунда', 'секунды', 'секунд');
+  }
+
+  function phaseAnnouncement(phase, item, block, seconds = phase?.seconds) {
+    if (!phase) return 'Тренировка завершена.';
+    if (phase.kind === 'rest') return 'Отдых. ' + spokenTime(seconds) + '.';
+
+    const preparing = phase.kind === 'transition';
+    const dose = block.reps > 0
+      ? spokenCount(block.reps, 'повторение', 'повторения', 'повторений') + (item.side ? ' на каждую сторону' : '')
+      : spokenTime(preparing ? block.work : seconds);
+    if (preparing) return 'Дальше — ' + item.name + '. ' + dose + '. На подготовку ' + spokenTime(seconds) + '.';
+
+    const stage = item.group === 'warmup' ? 'Разминка'
+      : (item.group === 'sport' ? 'Раунд ' : 'Подход ') + phase.set + ' из ' + phase.sets;
+    const target = block.reps > 0 && seconds < phase.seconds ? 'Цель подхода — ' + dose : dose;
+    return stage + '. ' + item.name + '. ' + target + '.';
+  }
+
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, phaseAnnouncement};
 })();
