@@ -222,5 +222,19 @@
     return Array.from({length: 7}, (_, i) => plan(state, addDays(monday, i), asOf));
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week};
+  function workoutPhases(plan) {
+    const phases = [];
+    for (const {id, sets, work, rest} of plan.blocks) {
+      if (phases.length && plan.transition > 0) {
+        phases.push({kind: 'transition', id, set: 1, sets, seconds: plan.transition});
+      }
+      for (let set = 1; set <= sets; set++) {
+        phases.push({kind: 'work', id, set, sets, seconds: work});
+        if (set < sets && rest > 0) phases.push({kind: 'rest', id, set, sets, seconds: rest});
+      }
+    }
+    return phases;
+  }
+
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases};
 })();
