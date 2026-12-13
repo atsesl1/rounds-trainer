@@ -50,15 +50,17 @@
     let sets = item.sets;
     let easy = 0;
     let atLimit = false;
-    let reason = 'Пока нет записей с этим весом, начни с нижней границы диапазона. По результату подберём объём на следующий раз.';
+    let reason = 'Начни с нижней границы диапазона. По результату подберём объём на следующий раз.';
     for (const session of history) {
       if (session.kind !== 'strength') continue;
       const target = session.plan?.blocks?.find(block => block.id === item.id);
       const result = session.results?.find(row => row.id === item.id);
       if (!result && !target) continue;
+      // Station visits and fixed minute intervals have a different recovery pattern.
+      if (target && (!!target.circuit !== !!item.circuit || !!target.window !== !!item.window)) continue;
       const goal = Math.max(item.min, Math.min(item.max, target?.reps ?? reps));
       const targetSets = target?.sets ?? sets;
-      sets = Math.min(item.sets, targetSets);
+      if (!item.circuit) sets = Math.min(item.sets, targetSets);
       const full = result && result.sets >= targetSets && result.reps >= goal;
       reps = goal;
       if (result?.effort === 'hard') {
@@ -66,10 +68,16 @@
         easy = 0;
         atLimit = false;
         if (reps < goal) reason = 'В прошлый раз было тяжело. Сегодня повторений меньше.';
+        else if (item.circuit) reason = 'Оставь минимальное число повторов и пройди один круг.';
         else if (sets > 1) {
           sets--;
           reason = 'На минимуме повторений было тяжело. Сегодня на один подход меньше.';
         } else reason = 'Это минимальный объём. Можно пропустить упражнение.';
+      } else if (item.circuit && (targetSets === 1 || item.sets === 1)) {
+        // Change just the lap count. A recovery lap does not earn extra reps.
+        easy = 0;
+        atLimit = false;
+        reason = 'Сохрани число повторов за круг. Для прибавки нужны два лёгких занятия по два круга.';
       } else if (result?.effort === 'easy' && full) {
         easy++;
         if (easy >= 2) {
@@ -112,7 +120,7 @@
     }
     const sets = dose.sets;
     const rest = selected.rest || 0;
-    const work = dose.reps * (selected.secondsPerRep || 4) * (selected.side ? 2 : 1);
+    const work = selected.window || dose.reps * (selected.secondsPerRep || 4) * (selected.side ? 2 : 1);
     const block = {id: selected.id, sets, reps: dose.reps, work, rest, seconds: work * sets + rest * (sets - 1), reason};
     if (dose.atLimit) block.limit = known && selected.harder
       ? 'Достигнута верхняя граница. Сохрани этот объём или отметь уже освоенный вариант в настройках.'
@@ -121,7 +129,7 @@
   }
 
   function strengthDay(bases, done) {
-    const lowerIds = ['goblet-squat', 'deadlift', 'double-deadlift', 'split-squat'];
+    const lowerIds = ['goblet-squat', 'deadlift', 'double-deadlift', 'split-squat', 'dumbbell-squat', 'calf-raise', 'pair-squat'];
     const lower = bases.filter(item => lowerIds.includes(item.id));
     const upper = bases.filter(item => !lowerIds.includes(item.id));
     if (!lower.length || !upper.length) {
@@ -141,20 +149,38 @@
     return (state.history || []).filter(entry => entry.date < date).sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  function circuitCount(previous) {
+    if (!previous) return 2;
+    const complete = previous.plan.blocks.filter(b => b.circuit).every(b => {
+      const result = previous.results.find(row => row.id === b.id);
+      return result && result.effort !== 'hard' && result.sets >= b.sets &&
+        (b.reps ? result.reps >= b.reps : result.work >= b.work);
+    });
+    return complete ? 2 : 1;
+  }
+
   function buildRoutine(routineId, date, byId, past, schedule) {
     const template = globalThis.RoundsCatalog.routines?.find(r => r.id === routineId);
     if (!template) return null;
     const blocks = [];
-    for (const slot of template.slots) {
+    const rounds = template.circuit && circuitCount(past.findLast(h => h.plan?.routine === routineId));
+    for (const [index, slot] of template.slots.entries()) {
       const base = byId.get(slot.id);
       if (!base) return null;
       const item = {...base, ...slot};
-      blocks.push(item.group === 'strength' ? strengthBlock(item, null, byId, past) : timedBlock(item));
+      if (rounds && index > 0) Object.assign(item, {circuit:true, sets:rounds, rest:0});
+      const block = item.group === 'strength' ? strengthBlock(item, null, byId, past) : timedBlock(item);
+      if (item.circuit) block.circuit = true;
+      if (item.window) block.window = item.window;
+      if (item.pace) block.pace = true;
+      if (item.group === 'warmup' && index > 0) block.relax = true;
+      blocks.push(block);
     }
-    const seconds = blocks.reduce((sum, block) => sum + block.seconds, 0) + transition * (blocks.length - 1);
+    const seconds = workoutPhases({blocks, transition}).reduce((sum, phase) => sum + phase.seconds, 0);
     if (!blocks.length || seconds > limitSeconds) return null;
-    const why = schedule.moved ? 'Предыдущая силовая осталась без записи. Комплекс перенесён на этот день.'
+    let why = schedule.moved ? 'Предыдущая силовая осталась без записи. Комплекс перенесён на этот день.'
       : 'В силовые дни дневник повторяет выбранный комплекс и учитывает результаты прошлых подходов.';
+    if (rounds === 1) why = 'В прошлый раз часть круга далась тяжело или осталась незаконченной. Поэтому в плане один круг.';
     return {date, kind: 'strength', routine: template.id, title: template.name, why,
       nextStrength: schedule.next, minutes: Math.ceil(seconds / 60), seconds, transition, blocks};
   }
@@ -224,13 +250,27 @@
 
   function workoutPhases(plan) {
     const phases = [];
-    for (const {id, sets, work, rest} of plan.blocks) {
-      if (phases.length && plan.transition > 0) {
-        phases.push({kind: 'transition', id, set: 1, sets, seconds: plan.transition});
+    function addSet(block, set) {
+      const {id, sets, work, rest, circuit} = block;
+      if (phases.length && (set === 1 || circuit) && plan.transition > 0) {
+        phases.push({kind:'transition', id, set, sets, seconds:plan.transition});
       }
-      for (let set = 1; set <= sets; set++) {
-        phases.push({kind: 'work', id, set, sets, seconds: work});
-        if (set < sets && rest > 0) phases.push({kind: 'rest', id, set, sets, seconds: rest});
+      const phase = {kind:'work', id, set, sets, seconds:work};
+      if (circuit) phase.circuit = true;
+      if (block.relax) phase.relax = true;
+      if (block.pace) phase.pace = true;
+      phases.push(phase);
+      if (!circuit && set < sets && rest > 0) phases.push({kind:'rest', id, set, sets, seconds:rest});
+    }
+    // The diary keeps one row per movement. Only the timer revisits the stations.
+    const stations = plan.blocks.filter(b => b.circuit);
+    for (const block of plan.blocks) {
+      if (block.circuit) continue;
+      for (let set = 1; set <= block.sets; set++) addSet(block, set);
+    }
+    if (stations.length) {
+      for (let lap = 1; lap <= stations[0].sets; lap++) {
+        for (const station of stations) addSet(station, lap);
       }
     }
     return phases;
@@ -265,6 +305,19 @@
     return cueChange ? change + ' ' + second : second;
   }
 
+  // Two 15-second changes of pace in a two-minute footwork round.
+  const paceChanges = [
+    {at:30, clip:'faster', text:'Чуть быстрее на 15 секунд'},
+    {at:45, clip:'steady', text:'Спокойный шаг'},
+    {at:75, clip:'faster', text:'Чуть быстрее на 15 секунд'},
+    {at:90, clip:'steady', text:'Спокойный шаг'},
+  ];
+  function paceInstruction(phase, seconds) {
+    if (!phase.pace) return '';
+    const elapsed = phase.seconds - seconds;
+    return paceChanges.findLast(change => elapsed >= change.at)?.text || 'Спокойный шаг';
+  }
+
   const countWords = ['', 'Один', 'Два', 'Три', 'Четыре', 'Пять'];
   function roundCountdown(phase, next, seconds, itemsById) {
     if (seconds < 1 || seconds > 5) return '';
@@ -277,17 +330,19 @@
     if (phase.kind === 'rest') return 'Отдых. ' + spokenTime(seconds) + '.';
 
     const preparing = phase.kind === 'transition';
-    const dose = block.reps > 0
+    let dose = block.reps > 0
       ? spokenCount(block.reps, 'повторение', 'повторения', 'повторений') + (item.side ? ' на каждую сторону' : '')
       : spokenTime(preparing ? block.work : seconds);
+    if (block.window) dose += '. На подход ' + spokenTime(block.window);
     if (preparing) return 'Дальше — ' + item.name + '. ' + dose + '. На подготовку ' + spokenTime(seconds) + '.';
 
-    const stage = item.group === 'warmup' ? 'Разминка'
+    const stage = phase.circuit ? 'Круг ' + phase.set + ' из ' + phase.sets
+      : phase.relax ? 'Расслабление' : item.group === 'warmup' ? 'Разминка'
       : (item.group === 'sport' ? 'Раунд ' : 'Подход ') + phase.set + ' из ' + phase.sets;
     const target = block.reps > 0 && seconds < phase.seconds ? 'Цель подхода — ' + dose : dose;
-    const instruction = sideInstruction(phase, item, seconds, false) || item.roundCues?.[(phase.set - 1) % item.roundCues.length];
+    const instruction = paceInstruction(phase, seconds) || sideInstruction(phase, item, seconds, false) || item.roundCues?.[(phase.set - 1) % item.roundCues.length];
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown};
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
 })();

@@ -29,11 +29,18 @@
     const name = 'name:' + item.id;
     const dose = block.reps ? ['reps:' + block.reps] : ['time:' + block.work];
     if (item.side && block.reps) dose.push('per-side');
+    if (block.window) dose.push('time:' + block.window);
     if (phase.kind === 'transition') return ['next', name, ...dose, 'prepare', 'time:' + phase.seconds];
 
-    const clips = item.group === 'warmup' ? ['warmup'] : [(item.group === 'sport' ? 'round:' : 'set:') + phase.set];
-    if (item.group !== 'warmup' && phase.sets > 1) clips.push('of:' + phase.sets);
+    const clips = [];
+    if (phase.circuit) clips.push('circuit:' + phase.set);
+    else if (item.group === 'warmup') clips.push(phase.relax ? 'relax' : 'warmup');
+    else {
+      clips.push((item.group === 'sport' ? 'round:' : 'set:') + phase.set);
+      if (phase.sets > 1) clips.push('of:' + phase.sets);
+    }
     clips.push(name);
+    if (phase.pace) clips.push('steady');
     if (item.sideCues) clips.push('first:' + item.id);
     if (item.roundCues) clips.push('lead:' + ((phase.set - 1) % item.roundCues.length));
     return [...clips, ...dose];
@@ -55,6 +62,11 @@
       cues.push(boundary);
       if (phase.kind === 'work' && item.sideCues) {
         cues.push({at:at + phase.seconds / 2, clips:['change:' + item.id, 'second:' + item.id]});
+      }
+      if (phase.pace) {
+        for (const {at:offset, clip} of model.paceChanges) {
+          cues.push({at:at + offset, clips:clip === 'faster' ? [clip, 'time:15'] : [clip]});
+        }
       }
       for (let seconds = Math.min(5, phase.seconds); seconds >= 1; seconds--) {
         if (!model.roundCountdown(phase, phases[index + 1], seconds, items)) break;

@@ -61,6 +61,8 @@
         p.blocks.length!==ids.size) return false;
     return p.blocks.every(b=>b && ids.delete(b.id) && inRange(b.sets,1,20) && inRange(b.reps,0,200) &&
       inRange(b.work,1,1800) && inRange(b.rest,0,1800) && inRange(b.seconds,1,1800) &&
+      ['pace','circuit','relax'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
+      (!b.circuit || b.sets<=2) && (b.window===undefined || b.window===b.work) &&
       typeof b.reason==='string' && (b.limit===undefined || typeof b.limit==='string'));
   }
   function read() {
@@ -97,8 +99,16 @@
   function sourceLink(source) {
     return '<a href="'+esc(source.url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.title)+' ↗</a>';
   }
+  function references(refs) {
+    return refs.map(([book, pages]) => '<p class="subtle">'+esc(C.books[book])+' · '+esc(pages)+'</p>').join('');
+  }
   function dose(item,b) {
-    if (item.group==='strength') return b.sets+' × '+b.reps+' повт.'+(item.side?' на сторону':'');
+    if (b.circuit) return (b.reps ? b.reps+' повт.' : length(b.work))+' за круг';
+    if (item.group==='strength') {
+      const reps = b.reps+' повт.'+(item.side?' на сторону':'');
+      if (b.window && item.side) return b.reps+' повт. за '+length(b.window/2)+' на каждую сторону';
+      return b.window ? reps+' за '+length(b.window) : b.sets+' × '+reps;
+    }
     const time=length(b.work || item.work || b.seconds);
     if (item.group==='sport') return b.sets+' '+plural(b.sets,'раунд','раунда','раундов')+' по '+time;
     return b.sets===1 ? time : b.sets+' × '+time;
@@ -142,7 +152,27 @@
     if (!item) return '';
     const prev = state && lastResult(item.id,date);
     const previous = prev ? '<p><strong>В прошлый раз, '+pretty(prev.date)+'.</strong> '+esc(resultDose(prev.result,item))+' · '+efforts[prev.result.effort]+'.</p>' : '';
-    return '<div class="exercise-card">'+previewButton(item)+'<details class="block"><summary class="block-row"><span class="block-main"><span class="small-label">'+String(index+1).padStart(2,'0')+' · '+labels[item.group]+'</span><span class="block-title">'+esc(item.name)+'</span><span class="dose">'+esc(dose(item,b))+' · '+esc(item.load)+'</span></span><span class="chev">'+icon('down')+'</span></summary><div class="block-body"><p>'+esc(item.tip)+'</p><p><strong>Зачем в плане.</strong> '+esc(item.why)+'</p>'+previous+(b.reason?'<p>'+esc(b.reason)+'</p>':'')+(b.limit&&typeof b.limit==='string'?'<p>'+esc(b.limit)+'</p>':'')+(b.rest&&b.sets>1?'<p>Отдых между '+(item.group==='sport'?'раундами':'подходами')+' — '+length(b.rest)+'.</p>':'')+'<a href="'+esc(item.demo)+'" target="_blank" rel="noopener noreferrer">Источник с демонстрацией<span class="sr-only"> в новой вкладке</span></a></div></details><div class="plan-technique" hidden></div></div>';
+    const source = item.refs ? references(item.refs) : '<a href="'+esc(item.demo)+'" target="_blank" rel="noopener noreferrer">Источник с демонстрацией<span class="sr-only"> в новой вкладке</span></a>';
+    const label = b.relax ? 'Расслабление' : labels[item.group];
+    return '<div class="exercise-card">'+previewButton(item)+'<details class="block"><summary class="block-row"><span class="block-main">'
+      + '<span class="small-label">'+String(index+1).padStart(2,'0')+' · '+label+'</span><span class="block-title">'+esc(item.name)+'</span>'
+      + '<span class="dose">'+esc(dose(item,b))+' · '+esc(item.load)+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
+      + '<div class="block-body"><p>'+esc(item.tip)+'</p><p><strong>Зачем в плане.</strong> '+esc(item.why)+'</p>'+previous
+      + (b.reason?'<p>'+esc(b.reason)+'</p>':'')+(b.limit&&typeof b.limit==='string'?'<p>'+esc(b.limit)+'</p>':'')
+      + (b.rest&&b.sets>1?'<p>Отдых между '+(item.group==='sport'?'раундами':'подходами')+' — '+length(b.rest)+'.</p>':'')
+      + source+'</div></details><div class="plan-technique" hidden></div></div>';
+  }
+  function exerciseList(p) {
+    const items = p.blocks.map((block, index) => {
+      let note = '';
+      if (block.circuit && !p.blocks[index - 1]?.circuit) {
+        note = '<p class="plan-note">'+(block.sets === 1
+          ? 'Сегодня один круг. После полного круга без отметок «Тяжело» вернутся два.'
+          : 'Два круга. Пройди упражнения ниже по одному разу, затем повтори их в том же порядке.')+'</p>';
+      }
+      return note+blockHtml(block, index, p.date);
+    });
+    return '<div class="block-list">'+items.join('')+'</div>';
   }
   function methodCard(p) {
     const routine=C.routines.find(r=>r.id===p.routine);
@@ -150,6 +180,14 @@
     return '<aside class="method-card"><span class="method-icon">'+icon('book')+'</span><h2>Почему такой план</h2><p>'+esc(p.why)+'</p><details class="sources"><summary>Методика и источники '+icon('down')+'</summary><p>'+esc(C.sources.modern.note)+' '+sourceLink(C.sources.modern)+'</p><p>'+esc(C.sources.historic.note)+' '+sourceLink(C.sources.historic)+'</p><p>План начинается с двух силовых занятий в неделю. После каждого есть дни для лёгкого движения и восстановления. Длительность раундов и правило прибавки повторов подобраны для домашнего занятия с этим инвентарём.</p></details></aside>';
   }
   function routineMethod(r) {
+    if (r.refs) {
+      return '<p>'+esc(r.method)+'</p><p>'+esc(r.strength)+'</p>'
+        + '<p><strong>Как оценить прогресс.</strong> '+esc(r.check)+'</p>'
+        + '<details class="sources"><summary>Пособия и адаптация '+icon('down')+'</summary>'
+        + '<p>'+esc(r.adaptation)+'</p>'
+        + (r.circuit ? '<p>Число кругов подбирают «Раунды». После тяжёлой или незавершённой станции в следующем занятии будет один круг. Выполни его полностью без отметок «Тяжело», чтобы вернуться к двум.</p>' : '')
+        + references(r.refs)+'</details>';
+    }
     return '<p>'+esc(r.method)+'</p><p><strong>Как развивается сила.</strong> '+esc(r.strength)+'</p><p>'+sourceLink({url:r.source,title:r.sourceTitle || 'Источник методики'})+'</p><p class="subtle">Источник описывает принцип тренировки. Длительность раундов и число подходов подобраны для этого домашнего комплекса.</p>';
   }
   function roundCount(p) {
@@ -164,15 +202,26 @@
     const s=state || {start:localToday(),known:[],history:[]};
     const date=scheduledDate(s);
     const selected=C.routines.find(r=>r.id===s.routine);
-    const list=C.routines.map(r=>{
+    function routineCard(r) {
       const p=M.routinePlan(s,r.id,date);
       if (!p) return '';
       const chosen=r.id===selected?.id;
       const missing=p.blocks.filter(b=>!s.known.includes(b.id)).map(b=>byId.get(b.id).name);
       const confirm=missing.length?'<label class="choice routine-confirm"><input type="checkbox" name="familiar" required><span>Мне знакомы эти движения, их можно добавить в план: '+esc(missing.join(', ').toLocaleLowerCase('ru-RU'))+'.</span></label>':'';
-      return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(r.name)+'</strong><span class="dose">Всего '+length(p.seconds)+' · '+roundCount(p)+(chosen?' · Выбран':'')+'</span></span><span class="chev">'+icon('down')+'</span></summary><div class="routine-body">'+routineMethod(r)+'<h2 class="routine-subtitle">Порядок упражнений</h2><div class="block-list">'+p.blocks.map((b,i)=>blockHtml(b,i,date)).join('')+'</div>'+(chosen?'':'<form class="routine-form" data-routine="'+esc(r.id)+'">'+confirm+'<button class="button" type="submit">Выбрать комплекс '+icon('check')+'</button></form>')+'</div></details>';
-    }).join('');
-    return '<div class="page-head"><h1 class="view-title">Комплексы</h1><p class="subtle">Выбери занятие для силовых дней. Время включает разминку, отдых и смену упражнений.</p>'+(selected?'<p class="subtle">Ближайшее занятие с комплексом «'+esc(selected.name)+'» — '+pretty(date)+'.</p>':'')+'</div><div class="routine-list">'+list+'</div>'+(selected?'<button class="text-btn" type="button" data-action="auto">Вернуться к чередованию тренировок А и Б '+icon('right')+'</button>':'');
+      const focus = r.focus ? '<span class="routine-focus">'+esc(r.focus)+'</span>' : '';
+      const circuit = p.blocks.find(b=>b.circuit);
+      const format = circuit ? (circuit.sets===1 ? '1 круг' : '2 круга') : roundCount(p);
+      return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(r.name)+'</strong>'+focus
+        + '<span class="dose">'+length(p.seconds)+' · '+format+(chosen?' · Выбран':'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
+        + '<div class="routine-body">'+routineMethod(r)+'<h3 class="routine-subtitle">Порядок упражнений</h3>'+exerciseList(p)
+        + (chosen?'':'<form class="routine-form" data-routine="'+esc(r.id)+'">'+confirm+'<button class="button" type="submit">Выбрать комплекс '+icon('check')+'</button></form>')+'</div></details>';
+    }
+    const group = (title, routines) => '<section class="routine-group"><h2>'+title+'</h2><div class="routine-list">'+routines.map(routineCard).join('')+'</div></section>';
+    return '<div class="page-head"><h1 class="view-title">Комплексы</h1><p class="subtle">Выбери занятие для силовых дней. Время включает разминку, отдых и смену упражнений.</p>'
+      + (selected?'<p class="subtle">Ближайшее занятие с комплексом «'+esc(selected.name)+'» — '+pretty(date)+'.</p>':'')+'</div>'
+      + group('По пособиям о боксе и гирях', C.routines.filter(r=>r.refs))
+      + group('Другие комплексы', C.routines.filter(r=>!r.refs))
+      + (selected?'<button class="text-btn" type="button" data-action="auto">Вернуться к чередованию тренировок А и Б '+icon('right')+'</button>':'');
   }
   function weekPanel(s) {
     const week = M.week(s,activeDay);
@@ -201,9 +250,10 @@
     const selectedLoads = p.blocks.map(b=>byId.get(b.id)?.load || '').join(' ');
     const weights = [selectedLoads.includes('гир')?'гири':'',selectedLoads.includes('гантел')?'гантели':''].filter(Boolean);
     const strengthDesc = weights.length ? cap(weights.join(' и '))+' · спортивные раунды' : 'Работа с весом тела и спортивные раунды';
-    const desc = p.routine?roundCount(p)+' без веса и силовые упражнения':p.kind==='strength'?strengthDesc:p.kind==='light'?'Координация и передвижения без веса':'Время для восстановления';
+    const focus = C.routines.find(r=>r.id===p.routine)?.focus;
+    const desc = p.routine ? esc(focus || roundCount(p)+' без веса и силовые упражнения') : p.kind==='strength'?strengthDesc:p.kind==='light'?'Координация и передвижения без веса':'Время для восстановления';
     const meta = p.kind==='rest'?'Следующая силовая — '+pretty(p.nextStrength):'<span>'+icon('clock')+' '+p.minutes+' мин</span><span>'+icon('layers')+' '+p.blocks.length+' '+plural(p.blocks.length,'упражнение','упражнения','упражнений')+'</span>';
-    const workout = p.blocks.length?'<div class="block-list">'+p.blocks.map((b,i)=>blockHtml(b,i,activeDay)).join('')+'</div><p class="subtle transition-note">Время включает отдых. На переход между упражнениями отведено '+length(p.transition)+'.</p>':'<p class="status-box">Сегодня можно отдохнуть. Следующая силовая — '+pretty(p.nextStrength)+'.</p>';
+    const workout = p.blocks.length?exerciseList(p)+'<p class="subtle transition-note">Время включает отдых. На переход между упражнениями отведено '+length(p.transition)+'.</p>':'<p class="status-box">Сегодня можно отдохнуть. Следующая силовая — '+pretty(p.nextStrength)+'.</p>';
     return '<div class="dateline">'+icon('calendar')+cap(dateFmt(activeDay,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))+'</div><section class="hero"><img class="hero-photo" src="kettlebells.jpg" alt="" fetchpriority="high"><div class="hero-copy"><span class="eyebrow">'+(!state?'Пример занятия':logged?'Занятие записано':activeDay===now?'План на сегодня':'План на '+pretty(activeDay))+'</span><h1>'+esc(title)+'</h1><p class="hero-desc">'+desc+'</p><div class="hero-info">'+meta+'</div>'+buttons+'</div></section>'+weekPanel(s)+'<div class="content-grid"><section class="workout"><div class="section-line"><h2>'+(p.kind==='rest'?'Восстановление':'План занятия')+'</h2>'+(!logged?'<a class="text-btn" href="#routines">Выбрать комплекс '+icon('right')+'</a>':'')+'</div>'+workout+'</section>'+methodCard(p)+'</div>';
   }
   function settingsPage() {
@@ -225,7 +275,9 @@
     const used = new Set(history.flatMap(h=>h.results.map(r=>r.id)));
     if (!used.has(historyFilter)) historyFilter='';
     const shown = history.filter(h=>!historyFilter || h.results.some(r=>r.id===historyFilter));
-    return head+'<div class="history-tools"><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div><div class="history-cards">'+shown.map(h=>'<article class="history-card" id="entry-'+h.date+'" tabindex="-1"><div class="section-line"><h2>'+cap(dateFmt(h.date,{weekday:'short',day:'numeric',month:'long',year:'numeric'}))+'</h2><span class="tag">'+kinds[h.kind]+'</span></div>'+h.results.filter(r=>!historyFilter || r.id===historyFilter).map(r=>{const i=byId.get(r.id);return '<div class="history-row"><div><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></div><div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+efforts[r.effort]+'</span>':'')+'</div></div>';}).join('')+'<button class="text-btn" type="button" data-open-date="'+h.date+'">План этого занятия '+icon('right')+'</button></article>').join('')+'</div>';
+    return head+'<div class="history-tools"><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div><div class="history-cards">'+shown.map(h=>'<article class="history-card" id="entry-'+h.date+'" tabindex="-1"><div class="section-line"><h2>'+cap(dateFmt(h.date,{weekday:'short',day:'numeric',month:'long',year:'numeric'}))+'</h2><span class="tag">'+kinds[h.kind]+'</span></div>'
+      +(h.plan?.routine?'<p class="subtle">'+esc(h.plan.title)+'</p>':'')
+      +h.results.filter(r=>!historyFilter || r.id===historyFilter).map(r=>{const i=byId.get(r.id);return '<div class="history-row"><div><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></div><div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+efforts[r.effort]+'</span>':'')+'</div></div>';}).join('')+'<button class="text-btn" type="button" data-open-date="'+h.date+'">План этого занятия '+icon('right')+'</button></article>').join('')+'</div>';
   }
   function lastResult(id,date) {
     return state.history.filter(h=>h.date<date).sort((a,b)=>b.date.localeCompare(a.date)).map(h=>({date:h.date,result:h.results.find(r=>r.id===id && r.sets>0)})).find(x=>x.result);
@@ -314,9 +366,15 @@
 
   function recordPage() {
     const p = recording;
-    return '<div class="page-head"><button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану</button><h1 class="view-title">Результат занятия</h1><p class="subtle">'+pretty(activeDay)+' · '+kinds[p.kind]+'. Укажи фактическую нагрузку и выбери, как далось каждое выполненное упражнение. Чтобы пропустить упражнение, укажи 0 в первом поле.</p></div><form id="result-form" class="panel log-panel">'+p.blocks.map(b=>{
+    const check = C.routines.find(r=>r.id===p.routine)?.check;
+    return '<div class="page-head"><button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану</button><h1 class="view-title">Результат занятия</h1><p class="subtle">'+pretty(activeDay)+' · '+kinds[p.kind]+'. Укажи фактическую нагрузку и выбери, как далось каждое выполненное упражнение. Чтобы пропустить упражнение, укажи 0 в первом поле.</p>'
+      +(check?'<p class="plan-note"><strong>'+esc(p.title)+'.</strong> '+esc(check)+'</p>':'')
+      +'</div><form id="result-form" class="panel log-panel">'+p.blocks.map(b=>{
       const i=byId.get(b.id), strength=i.group==='strength',last=lastResult(i.id,activeDay);
-      return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend><p class="subtle">'+esc(i.load)+' · В плане: '+esc(dose(i,b))+'</p>'+(last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+': '+esc(resultDose(last.result,i))+', '+efforts[last.result.effort].toLowerCase()+'.</p>':'')+'<div class="form-grid"><label class="field">'+(i.group==='sport'?'Раундов':'Подходов')+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label><label class="field">'+(strength?'Повторы по подходам'+(i.side?' на сторону':''):i.group==='sport'?'Секунд в раунде':'Секунд в подходе')+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label><label class="field">Усилие<select name="effort" required><option value="">Как далось?</option>'+Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label></div>'+(strength?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех подходов или повторы через запятую.</p>':'')+'</fieldset>';
+      const setsLabel = b.circuit ? 'Кругов' : i.group==='sport' ? 'Раундов' : 'Подходов';
+      const unit = b.circuit ? 'Секунд за круг' : i.group==='sport' ? 'Секунд в раунде' : 'Секунд в подходе';
+      const countsLabel = b.circuit ? 'Повторы по кругам' : 'Повторы по подходам'+(i.side?' на сторону':'');
+      return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend><p class="subtle">'+esc(i.load)+' · В плане: '+esc(dose(i,b))+'</p>'+(last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+': '+esc(resultDose(last.result,i))+', '+efforts[last.result.effort].toLowerCase()+'.</p>':'')+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label><label class="field">'+(strength?countsLabel:unit)+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label><label class="field">Усилие<select name="effort" required><option value="">Как далось?</option>'+Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label></div>'+(strength?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех '+(b.circuit?'кругов':'подходов')+' или повторы через запятую.</p>':'')+'</fieldset>';
     }).join('')+'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
   function route() { const key=location.hash.slice(1); return Object.hasOwn(views,key)?key:'today'; }
@@ -421,17 +479,17 @@
     const p=recording, results=[];
     for(const row of form.querySelectorAll('.result-row')){
       const id=row.dataset.id, item=byId.get(id), sets=Number(row.elements.sets.value), effort=row.elements.effort.value;
-      if (!Number.isInteger(sets) || sets<0 || sets>20) return formError('result-error','Укажи число подходов от 0 до 20.',row.elements.sets);
+      if (!Number.isInteger(sets) || sets<0 || sets>20) return formError('result-error','В первом поле укажи число от 0 до 20.',row.elements.sets);
       if(!sets){results.push({id,sets:0,reps:0,effort:'right'});continue;}
       if(!Object.hasOwn(efforts,effort)) return formError('result-error','Выбери усилие для упражнения «'+item.name+'».',row.elements.effort);
       if(item.group==='strength'){
         const parts=row.elements.counts.value.trim().split(/[,;\s]+/).map(Number);
-        if(![1,sets].includes(parts.length) || !parts.every(n=>Number.isInteger(n) && n>=1 && n<=200)) return formError('result-error','Для «'+item.name+'» введи одно число или по числу на каждый подход (от 1 до 200).',row.elements.counts);
+        if(![1,sets].includes(parts.length) || !parts.every(n=>Number.isInteger(n) && n>=1 && n<=200)) return formError('result-error','Для «'+item.name+'» введи одно число от 1 до 200 или столько чисел, сколько указано в первом поле.',row.elements.counts);
         const perSet=parts.length===1?Array(sets).fill(parts[0]):parts;
         results.push({id,sets,reps:Math.min(...perSet),perSet,effort});
       }else{
         const work=Number(row.elements.work.value);
-        if(!Number.isInteger(work)||work<1||work>1800) return formError('result-error','Укажи длительность одного подхода в секундах.',row.elements.work);
+        if(!Number.isInteger(work)||work<1||work>1800) return formError('result-error','Укажи время работы в секундах от 1 до 1800.',row.elements.work);
         results.push({id,sets,reps:0,work,effort});
       }
     }

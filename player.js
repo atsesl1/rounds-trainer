@@ -96,6 +96,8 @@
       if (phase.kind === 'ready') return 'До начала раунда';
       if (phase.kind === 'rest') return 'Отдых';
       if (phase.kind === 'transition') return 'Смена упражнения';
+      if (phase.circuit) return 'Круг ' + phase.set + ' из ' + phase.sets;
+      if (phase.relax) return 'Расслабление';
       const group = items.get(phase.id).group;
       if (group === 'warmup') return 'Разминка';
       return (group === 'sport' ? 'Раунд ' : 'Подход ') + phase.set + ' из ' + phase.sets;
@@ -202,7 +204,8 @@
       const remaining = ends[index] - elapsed;
       const seconds = Math.ceil(remaining / 1000);
       timer.textContent = clock(seconds);
-      const side = RoundsModel.sideInstruction(phase, item, seconds, false);
+      const pace = RoundsModel.paceInstruction(phase, seconds);
+      const side = pace || RoundsModel.sideInstruction(phase, item, seconds, false);
       // Rest previews the leading foot of the next set; the recorded cycle starts on the right.
       const demoSet = phase.kind === 'rest' ? phase.set + 1 : phase.set;
       technique.classList.toggle('is-left-side', side === item.sideCues?.second || (item.id === 'line-step' && demoSet % 2 === 0));
@@ -217,7 +220,7 @@
         if (count) {
           if (count !== lastCount || index !== previous) say(count, now + remaining - (seconds - 1) * 1000);
         } else if (index !== previous || repeatSpeech) announce(phase, seconds);
-        else if (sideChanged && side) say(RoundsModel.sideInstruction(phase, item, seconds));
+        else if (sideChanged && side) say(pace || RoundsModel.sideInstruction(phase, item, seconds));
         lastCount = count;
       }
       if (mode === 'running') timeout = setTimeout(tick, Math.ceil(remaining % 1000) || 1000);

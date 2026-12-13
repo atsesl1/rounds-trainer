@@ -220,7 +220,13 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
 .block-main { display: flex; flex-direction: column; align-items: flex-start }
 .block-main .block-title { font-weight: 740; font-size: clamp(1.02rem,1.55vw,1.22rem); line-height: 1.28; letter-spacing: -.019em; overflow-wrap: anywhere }
 .transition-note { margin-top: 12px }
-.routine-list { max-width: 760px; border-top: 1px solid var(--line) }
+.routine-group { max-width: 760px }
+.routine-group + .routine-group { margin-top: 36px }
+.routine-group > h2 { font-size: 1.15rem; color: var(--forest); margin-bottom: 12px }
+.routine-list { border-top: 1px solid var(--line) }
+.routine-focus { display: block; margin-top: 5px; color: var(--forest) }
+.plan-note { background: var(--tint); padding: 12px 16px; border-radius: 10px; margin-block: 12px; font-size: .95rem }
+.routine-body > .sources { margin-top: 10px }
 .routine { border-bottom: 1px solid var(--line) }
 .routine-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding-block: 18px }
 .routine-head strong, .routine-head .dose { display: block }
@@ -232,9 +238,9 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
 .routine-form { margin-top: 18px }
 .routine-confirm { gap: 10px; align-items: flex-start; max-width: 65ch; margin-bottom: 12px; border: 0; cursor: pointer }
 .routine-confirm input { margin: 2px 0 0 }
-.routine-list + .text-btn { margin-top: 18px }
+.routine-group + .text-btn { margin-top: 18px }
 .sources { padding-top: 11px; border-top: 1px solid #becab6 }
-.sources summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font-size: .9rem; font-weight: 750 }
+.sources summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-size: .9rem; font-weight: 750 }
 .sources[open] summary .icon { transform: rotate(180deg) }
 .sources p { margin-top: 9px }
 .week-controls { display: inline-flex; gap: 5px; align-items: center; font-size: .86rem; font-weight: 600 }
@@ -341,11 +347,11 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
 }
 @media (max-height: 620px) {
   .player-screen { padding-block: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-bottom)) }
-  .player-plan { padding-bottom: 6px; font-size: .9rem }
+  .player-plan { display: none }
   .player-stage { margin-top: 7px }
   .player-exercise { font-size: 1.7rem; margin-block: 2px }
   .player-technique { margin-top: 7px }
-  .player-technique video { max-height: min(27dvh, 159px) }
+  .player-technique video { max-height: min(25dvh, 150px) }
   .player-timing { margin-top: 8px; gap: 10px }
   .player-controls { padding-top: 8px; gap: 3px }
   .player-controls button { min-height: 44px }
