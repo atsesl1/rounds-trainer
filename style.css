@@ -150,6 +150,10 @@ details[open] > summary .chev, .sources[open] > summary .icon { transform: rotat
 .result-row { margin-bottom: 22px; padding-bottom: 22px; border-bottom: 1px solid var(--line) }
 .result-row > * + * { margin-top: 10px }
 .last-result { color: var(--accent); font-size: .875rem }
+.fit-choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8.5rem),1fr)); gap: 4px 8px; margin-block: 8px 14px }
+.fit-choices label { display: flex; align-items: center; gap: 8px; min-height: 46px; cursor: pointer; font-size: .9375rem }
+.fit-choices input { flex: none; width: 20px; height: 20px; margin: 0 }
+.fit-choices label:has(:checked) { color: var(--accent); font-weight: 650 }
 .actions { margin-top: 20px }
 .actions .button { width: 100% }
 
@@ -233,7 +237,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .routine-focus { margin-top: 5px; font-size: .9375rem; color: var(--accent); font-weight: 590; line-height: 1.4 }
 .routine-head .dose { margin-top: 4px; font-variant-numeric: tabular-nums }
 .month, .routine-list, .history-cards { border-top: 1px solid var(--line) }
-.month > summary strong, .next-workout h2 { font: normal clamp(1.5rem,5vw,1.875rem)/1.15 Georgia,serif; letter-spacing: -.025em }
+.month > summary strong, .next-workout h2, .progress h2 { font: normal clamp(1.5rem,5vw,1.875rem)/1.15 Georgia,serif; letter-spacing: -.025em }
 .month-meter { display: flex; gap: 5px; margin-block: 12px 8px }
 .month-meter i { flex: 1; height: 6px; border-radius: 4px; background: var(--line) }
 .month-meter .logged { background: var(--accent) }
@@ -257,7 +261,20 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .routine-confirm { align-items: flex-start; margin-bottom: 12px; max-width: 65ch }
 .routine-confirm input { margin-top: 2px }
 
-.next-workout { padding-top: 20px; border-top: 1px solid var(--line) }
+.progress, .next-workout { padding-top: 20px; border-top: 1px solid var(--line) }
+.progress { padding-bottom: 12px }
+.progress h3 { margin-top: 20px }
+.progress > .subtle { margin-block: 8px 16px }
+.progress-item { margin-block: 12px; font-size: .9375rem }
+.progress .progress-item p { margin-top: 3px }
+.progress-item .delta { color: var(--accent); font-weight: 650 }
+.progress-item .dose { margin-top: 3px }
+.progress .sources { margin-top: 4px }
+.progress .sources > summary { padding-block: 10px }
+.progress .field textarea { min-height: 9rem; width: 100%; font: inherit; font-size: 1rem; padding: 10px; border: 1px solid var(--muted); border-radius: 10px }
+.entry-feedback { padding-block: 12px; border-bottom: 1px solid var(--line) }
+.entry-feedback p { margin-top: 4px }
+.workout-fit input::placeholder { color: var(--muted); opacity: 1 }
 .next-workout > .subtle { margin-top: 14px }
 .history-tools { display: grid; gap: 12px; margin-block: 24px 12px }
 .history-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 12px; font-size: .9375rem; line-height: 1.4; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }

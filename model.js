@@ -46,6 +46,8 @@
   }
 
   function strengthDose(item, history) {
+    // An earlier streak must not unlock extra reps or a heavier variant after a reset.
+    const reset = history.findLast(h=>h.fit==='lighter')?.date;
     let reps = item.min;
     let sets = item.sets;
     let easy = 0;
@@ -56,10 +58,21 @@
       const target = session.plan?.blocks?.find(block => block.id === item.id);
       const result = session.results?.find(row => row.id === item.id);
       if (!result && !target) continue;
-      // A deliberately shorter week is not a new baseline for ordinary sets.
-      if (session.plan?.reduced && result?.effort !== 'hard') continue;
       // Station visits and fixed minute intervals have a different recovery pattern.
       if (target && (!!target.circuit !== !!item.circuit || !!target.window !== !!item.window)) continue;
+      if (session.plan?.reduced && result?.effort !== 'hard') {
+        // A planned taper alone is not a new baseline. A missed recovery set is.
+        if (target && !metTarget(result,target)) {
+          sets = 1;
+          reps = item.min;
+          easy = 0;
+          atLimit = false;
+          reason = 'В прошлый раз облегчённое задание осталось незавершённым. Пока без прибавки.';
+        } else if (reset && session.date > reset) {
+          reason = 'После облегчённого занятия возвращаемся к прежнему объёму без прибавки.';
+        }
+        continue;
+      }
       const goal = Math.max(item.min, Math.min(item.max, target?.reps ?? reps));
       const targetSets = target?.sets ?? sets;
       if (!item.circuit) sets = Math.min(item.sets, targetSets);
@@ -80,7 +93,7 @@
         easy = 0;
         atLimit = false;
         reason = 'Сохрани число повторов за круг. Для прибавки нужны два лёгких занятия по два круга.';
-      } else if (result?.effort === 'easy' && full) {
+      } else if (result?.effort === 'easy' && full && (!reset || session.date > reset)) {
         easy++;
         if (easy >= 2) {
           atLimit = goal >= item.max && sets >= item.sets;
@@ -172,10 +185,75 @@
     return (state.history || []).filter(entry => entry.date < date).sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  function metTarget(result, b) {
+    return result && result.sets >= b.sets &&
+      (b.reps ? result.reps >= b.reps : result.work >= b.work);
+  }
+
   function completed(session, b) {
     const result = session.results.find(row => row.id === b.id);
-    return result && result.effort !== 'hard' && result.sets >= b.sets &&
-      (b.reps ? result.reps >= b.reps : result.work >= b.work);
+    return metTarget(result, b) && result.effort !== 'hard';
+  }
+
+  // Compare saved work in the same setting. A smaller week is not a decline.
+  function progress(history, asOf = todayKey()) {
+    const start = addDays(asOf, -27);
+    const sessions = [], routines = new Map(), exercises = new Map(), prior = new Map();
+    const items = new Map(globalThis.RoundsCatalog.items.map(i => [i.id, i]));
+    const effort = {easy:0, right:1, hard:2};
+    for (const h of pastSessions({history}, addDays(asOf, 1))) {
+      const recent = h.date >= start;
+      if (recent) sessions.push(h);
+      const p = h.plan;
+      if (!p) continue;
+      const key = p.routine || (p.month ? 'month-' : '') + h.kind;
+      if (recent) {
+        if (!routines.has(key)) routines.set(key, {title:p.title, entries:[], comfortable:0});
+        const group = routines.get(key);
+        group.entries.push(h);
+        const blocks = p.blocks.filter(b=>items.get(b.id)?.group!=='warmup');
+        if (blocks.length && blocks.every(b=>completed(h,b))) group.comfortable++;
+      }
+      for (const b of p.blocks) {
+        const item = items.get(b.id);
+        if (!item || item.group === 'warmup') continue;
+        const result = h.results.find(r => r.id === b.id);
+        if (!result || (result.sets && !b.reps && !result.work)) continue;
+        const volume = !result.sets ? 0 : b.reps
+          ? result.perSet?.reduce((a,n)=>a+n,0) ?? result.sets * result.reps
+          : result.sets * result.work;
+        const current = {date:h.date, result, volume, block:b, title:p.title};
+        const format = [key,h.kind,b.id,b.sets,b.rest,!!b.circuit,b.window || 0,!!b.pace,result.sets].join('/');
+        const previous = prior.get(format);
+        let status;
+        if (!result.sets) status = 'skip';
+        else if (result.effort === 'hard') status = 'hard';
+        else if (!metTarget(result,b)) status = 'short';
+        else if (p.reduced) status = 'reduced';
+        else if (!previous) status = 'first';
+        else {
+          const change = effort[result.effort] - effort[previous.result.effort];
+          if (volume > previous.volume && change <= 0) status = 'more';
+          else if (volume === previous.volume && change < 0) status = 'easier';
+          else if (volume === previous.volume && !change) status = 'steady';
+          else status = 'changed';
+        }
+        if (recent) {
+          // Keep the last comparison visible through the monthly taper.
+          const last = exercises.get(b.id);
+          const beforeTaper = status==='reduced' ? last?.beforeTaper || last : undefined;
+          exercises.set(b.id, {id:b.id, status, current, previous:p.reduced ? undefined : previous, beforeTaper});
+        }
+        if (!p.reduced && metTarget(result,b)) prior.set(format,current);
+      }
+    }
+    for (const group of routines.values()) {
+      const {entries,comfortable} = group;
+      group.fits = comfortable === entries.length && entries.at(-1).fit === 'good' &&
+        entries.filter(h=>h.fit==='good').length >= 2 && !entries.some(h=>h.fit && h.fit!=='good');
+    }
+    return {start, sessions:sessions.reverse(), exercises:[...exercises.values()].sort((a,b)=>b.current.date.localeCompare(a.current.date)),
+      routines:[...routines.values()].sort((a,b)=>b.entries.at(-1).date.localeCompare(a.entries.at(-1).date))};
   }
 
   function circuitCount(previous) {
@@ -208,8 +286,19 @@
   }
 
   function difficult(session) {
-    return session?.plan?.blocks.some(b => !completed(session, b));
+    return session?.fit === 'lighter' || session?.plan?.blocks.some(b => !completed(session, b));
   }
+
+  // A light practice day between main sessions must not consume this request.
+  function wantsLighter(past) {
+    for (let i=past.length-1; i>=0; i--) {
+      if (past[i].fit === 'lighter') return true;
+      if (past[i].kind === 'strength') break;
+    }
+    return false;
+  }
+
+  const lighterNote = 'Ты выбрал «Хочу легче». Сегодня по одному подходу, кругу или раунду без прибавки повторов.';
 
   function bookDay(state, date, past, byId, month) {
     const day = month.days.find(d => d.date === date);
@@ -220,7 +309,8 @@
     const info = {month:state.month, date, nextStrength:next, transition};
     if (day) {
       const moved = day.due < date;
-      const reduced = day.week === 4 || !!tired || ordinal(date) - ordinal(day.due) >= 7;
+      const lighter = wantsLighter(past);
+      const reduced = lighter || day.week === 4 || !!tired || ordinal(date) - ordinal(day.due) >= 7;
       const repeat = past.findLast(h => h.plan?.month === state.month && h.plan.routine === day.id);
       const card = buildRoutine(day.id, date, byId, past, {next, reduced, repeat, moved});
       card.month = state.month;
@@ -228,7 +318,8 @@
       card.reduced = reduced;
       const gains = card.blocks.filter(b => b.increased).map(b => byId.get(b.id).name.toLowerCase());
       let note = 'Работай в указанном объёме. После занятия отметь фактические повторы и усилие.';
-      if (day.week === 4) note = 'Заключительная неделя. Оставляем по одному подходу и раунду. Работай спокойно, без прибавки.';
+      if (lighter) note = lighterNote;
+      else if (day.week === 4) note = 'Заключительная неделя. Оставляем по одному подходу и раунду. Работай спокойно, без прибавки.';
       else if (reduced) note = (tired ? 'В прошлый раз было тяжело или часть задания осталась незаконченной.' : 'После перерыва возвращаемся постепенно.') + ' Сегодня по одному подходу или кругу.';
       else if (gains.length) note = 'В прошлый раз эти упражнения дались легко. Добавлено по одному повтору за круг — ' + gains.join(', ') + '.';
       else if (card.blocks.some(b => b.circuit && b.sets === 1)) note = 'В прошлый раз круг дался тяжело или остался незавершённым. Выполни один круг.';
@@ -240,7 +331,7 @@
       const last = past.findLast(h => h.plan?.month === state.month && h.kind === 'light');
       const step = last?.plan.blocks.find(b => b.id === 'stance-slide');
       const easy = last?.results.find(r => r.id === 'stance-slide')?.effort === 'easy';
-      const reduced = light.week === 4 || !!tired || difficult(last);
+      const reduced = light.week === 4 || !!tired || !!difficult(last);
       const work = reduced ? 30 : Math.min(60, (step?.work || 30) + (easy ? 15 : 0));
       const blocks = [['march',60], ['stance-rock',45], ['stance-slide',work], ['turn-shift',45], ['loose-march',60]]
         .map(([id, seconds]) => timedBlock({...byId.get(id), sets:id === 'stance-slide' ? 2 : 1, work:seconds}));
@@ -249,7 +340,7 @@
       const why = reduced ? 'Сегодня короткие раунды по 30 секунд. Сохраняй свободный шаг.'
         : work > (step?.work || 30) ? 'В прошлый раз приставной шаг дался легко. В каждом раунде добавлено 15 секунд.'
         : 'Перенеси вес с ноги на ногу, затем добавь шаг и поворот. Следи за равновесием.';
-      return {...info, kind:'light', title:'Шаг и равновесие', why, blocks, seconds, minutes:Math.ceil(seconds / 60)};
+      return {...info, kind:'light', title:'Шаг и равновесие', reduced, why, blocks, seconds, minutes:Math.ceil(seconds / 60)};
     }
     const missed = month.days.some(d => d.due === date && d.date > date);
     return {...info, kind:'rest', title:'День отдыха', blocks:[], seconds:0, minutes:0, missed,
@@ -279,7 +370,8 @@
     let why = schedule.moved ? 'Предыдущая силовая осталась без записи. Комплекс перенесён на этот день.'
       : 'В силовые дни дневник повторяет выбранный комплекс и учитывает результаты прошлых подходов.';
     if (rounds === 1) why = 'В прошлый раз часть круга далась тяжело или осталась незаконченной. Поэтому в плане один круг.';
-    return {date, kind: 'strength', routine: template.id, title: template.name, why,
+    if (schedule.reduced) why = lighterNote;
+    return {date, kind: 'strength', routine: template.id, title: template.name, why, reduced:!!schedule.reduced,
       nextStrength: schedule.next, minutes: Math.ceil(seconds / 60), seconds, transition, blocks};
   }
 
@@ -287,7 +379,7 @@
     const past = pastSessions(state, date);
     const schedule = routine(state, date, asOf, past);
     const byId = new Map(globalThis.RoundsCatalog.items.map(item => [item.id, item]));
-    return buildRoutine(routineId, date, byId, past, schedule);
+    return buildRoutine(routineId, date, byId, past, {...schedule,reduced:wantsLighter(past)});
   }
 
   function plan(state, date = todayKey(), asOf = todayKey()) {
@@ -304,6 +396,8 @@
       if (month && date < month.end) return bookDay(state, date, past, byId, month);
     }
     const known = new Set(state.known || []);
+    const lighter = kind === 'strength' && wantsLighter(past);
+    if (lighter) schedule.reduced = true;
     if (kind === 'strength' && state.routine) {
       const named = buildRoutine(state.routine, date, byId, past, schedule);
       if (named && named.blocks.every(block => known.has(block.id))) return named;
@@ -323,10 +417,11 @@
     const modifiers = new Set(strengths.map(item => item.harder));
     const bases = strengths.filter(item => !modifiers.has(item.id));
     const currentKind = kind === 'strength' && !bases.length ? 'light' : kind;
-    if (currentKind !== 'rest' && warmup) include(timedBlock(warmup));
+    const timed = item => timedBlock(lighter ? {...item,sets:1} : item);
+    if (currentKind !== 'rest' && warmup) include(timed(warmup));
     if (currentKind === 'strength') {
-      for (const item of strengthDay(bases, done)) include(strengthBlock(item, known, byId, past));
-      if (sports.length) include(timedBlock(sports[done % sports.length]));
+      for (const item of strengthDay(bases, done)) include(strengthBlock(item, known, byId, past, lighter ? schedule : null));
+      if (sports.length) include(timed(sports[done % sports.length]));
     } else if (currentKind === 'light') {
       for (let i = 0; i < Math.min(2, sports.length); i++) {
         include(timedBlock(sports[(Math.max(0, done - 1) + i) % sports.length]));
@@ -340,7 +435,8 @@
       : 'Силовой день. Знакомые упражнения повторяются, чтобы сравнить результаты при одном и том же весе.';
     else if (kind === 'light') why = 'Между силовыми занятиями — спокойное движение без отягощений.';
     else why = 'В плане свободный день для восстановления.';
-    return {date, kind: currentKind, title: titles[currentKind], why, nextStrength: next,
+    if (lighter && currentKind === 'strength') why = lighterNote;
+    return {date, kind: currentKind, title: titles[currentKind], why, reduced:lighter, nextStrength: next,
       minutes: Math.ceil(seconds / 60), seconds, transition, blocks};
   }
 
@@ -446,5 +542,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, monthIds, monthSchedule, week, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, monthIds, monthSchedule, week, progress, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
 })();

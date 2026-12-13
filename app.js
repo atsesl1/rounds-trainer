@@ -10,6 +10,7 @@
   const dbKey = 'rounds.diary.v1';
   const kinds = {strength:'Силовая',light:'Лёгкая',rest:'Отдых'};
   const efforts = {easy:'Легко',right:'В самый раз',hard:'Тяжело'};
+  const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
   const views = {today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
@@ -51,6 +52,8 @@
   }
   function validSession(h) {
     if (!h || !validKey(h.date) || typeof h.kind!=='string' || !Object.hasOwn(kinds,h.kind) ||
+        (h.fit!==undefined && (typeof h.fit!=='string' || !Object.hasOwn(fits,h.fit))) ||
+        (h.note!==undefined && (typeof h.note!=='string' || h.note.length>160)) ||
         !Array.isArray(h.results) || h.results.length>byId.size || !h.results.every(validResult)) return false;
     const ids = new Set(h.results.map(r=>r.id));
     if (ids.size!==h.results.length) return false;
@@ -322,7 +325,8 @@
     const date = (activeDay===now?'Сегодня, ':cap(dateFmt(activeDay,{weekday:'long'}))+', ')+pretty(activeDay);
     const status = !state?'Пример без записи\u00a0· ':logged?'Записано\u00a0· ':'';
     const meta = status+date+(p.seconds?'\u00a0· '+length(p.seconds):'');
-    const note = p.month && p.routine ? '<p class="plan-note"><strong>Занятие '+p.number+' из 8.</strong> '+esc(p.why)+'</p>' : '';
+    const note = p.month && p.routine ? '<p class="plan-note"><strong>Занятие '+p.number+' из 8.</strong> '+esc(p.why)+'</p>'
+      : p.reduced && !p.month ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
     const workout = p.blocks.length ? equipment(p.blocks)+exerciseList(p)
       +'<p class="transition-note">'+icon('clock')+'<span>Между упражнениями — '+length(p.transition)+'. Отдых и переходы входят в общее время.</span></p>'
       : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
@@ -348,9 +352,91 @@
   }
   function resultDose(r,item) {
     if (!r.sets) return 'Пропущено';
-    if (item.group!=='strength') return dose(item,r);
+    if (item.group!=='strength') return r.work ? dose(item,r) : 'Время не записано';
     const counts = r.perSet || Array(r.sets).fill(r.reps);
     return (counts.every(n=>n===counts[0])?r.sets+' × '+counts[0]:counts.join(' / '))+' повт.'+(item.side?' на сторону':'');
+  }
+  const shortDate = date => dateFmt(date,{day:'numeric', month:'short', ...(date.slice(0,4)!==localToday().slice(0,4)?{year:'numeric'}:{})});
+  function progressItem({id,current,previous,status}) {
+    const item = byId.get(id);
+    const fact = ({date,result}) => shortDate(date)+' · '+resultDose(result,item)+(result.sets?' · '+efforts[result.effort]:'');
+    let change;
+    if (status==='more') {
+      const gain = current.volume-previous.volume;
+      change = current.block.reps ? 'На '+gain+' '+plural(gain,'повтор','повтора','повторов')+' больше'+(item.side?' на сторону':'')
+        : 'На '+length(gain)+' дольше за все раунды';
+    } else if (status==='hard') {
+      change = previous?.result.effort==='hard' ? 'Дважды тяжело. Попробуй меньший объём.' : 'Было тяжело. Пока без прибавки.';
+    } else {
+      change = {easier:'Тот же объём дался легче', steady:'Тот же объём и усилие', changed:'Объём или усилие изменились',
+        short:'Выполнена часть плана. Цель — '+dose(item,current.block), skip:'Пропуск без оценки нагрузки',
+        reduced:'Облегчённое занятие', first:'Пока нет пары для сравнения'}[status];
+    }
+    return '<div class="progress-item"><strong>'+esc(item.name)+'</strong><span class="dose">'+esc(current.title)+'</span><p class="delta">'+esc(change)+'</p>'
+      +(previous?'<span class="dose">'+esc(fact(previous))+'</span>':'')
+      +'<span class="dose">'+esc(fact(current))+'</span></div>';
+  }
+  function routineSummary({title,entries,comfortable}) {
+    const votes = Object.entries(fits).map(([v,n])=>{
+      const count = entries.filter(h=>h.fit===v).length;
+      return count ? '«'+n+'» — '+count : '';
+    }).filter(Boolean);
+    const hard = entries.filter(h=>h.results.some(r=>r.sets && r.effort==='hard' && byId.get(r.id).group!=='warmup')).length;
+    return '<div class="progress-item"><strong>'+esc(title)+'</strong>'
+      +'<span class="dose">По плану без отметок «Тяжело» — '+comfortable+' из '+entries.length+'</span>'
+      +(hard?'<span class="dose">С отметкой «Тяжело» — '+hard+'</span>':'')
+      +(votes.length?'<p>'+votes.join(' · ')+'</p>':'')
+      +(entries.at(-1).fit==='dislike'?'<a class="text-btn" href="#routines">Посмотреть другие комплексы '+icon('right')+'</a>':'')+'</div>';
+  }
+  function progressPanel(history) {
+    const {sessions, exercises, routines, start} = M.progress(history);
+    if (!sessions.length) return '<p class="plan-note">За последние четыре недели записей нет. Прошлые занятия остались в дневнике.</p>';
+    const adjust = exercises.filter(e=>['hard','short'].includes(e.status));
+    const gains = exercises.map(e=>e.beforeTaper || e).filter(e=>['more','easier'].includes(e.status));
+    const rest = exercises.filter(e=>!adjust.includes(e) && !gains.includes(e.beforeTaper || e));
+    const extra = [...adjust.slice(1),...gains.slice(1),...rest];
+    const detail = (title,rows,renderRow) => rows.length ? '<details class="sources"><summary>'+title+icon('down')+'</summary>'+rows.map(renderRow).join('')+'</details>' : '';
+    const latest = sessions[0];
+    const rated = routines.find(r=>r.fits);
+    return '<section class="progress"><h2>Итоги за 4 недели</h2>'
+      +'<p class="routine-focus">'+shortDate(start)+' — '+shortDate(localToday())+'&nbsp;· '+sessions.length+' '+plural(sessions.length,'занятие','занятия','занятий')+'</p>'
+      +(latest.fit==='lighter'?'<p class="subtle">По твоей просьбе следующее основное занятие будет облегчённым.</p>':'')
+      +(latest.fit==='dislike'?'<p class="subtle">Ты отметил «Не моё». <a href="#routines">Выбрать другой комплекс</a></p>':'')
+      +(adjust.length?'<h3>Что скорректировать</h3>'+progressItem(adjust[0]):'')
+      +(gains.length?'<h3>Где есть прогресс</h3>'+progressItem(gains[0]):'')
+      +(rated?'<h3>Что тебе подходит</h3><div class="progress-item"><strong>'+esc(rated.title)+'</strong><p>Ты несколько раз выбрал «Подходит» и каждый раз выполнил план без отметок «Тяжело».</p></div>':'')
+      +(!gains.length && !adjust.length && !rated ? '<p class="subtle">'+(exercises.some(e=>e.previous)
+        ? 'Сравни повторы, время и усилие по упражнениям ниже.'
+        : 'Когда повторишь занятие, запиши результат. Здесь увидишь, что стало даваться легче.')+'</p>' : '')
+      +detail((adjust.length || gains.length?'Остальные упражнения':'По упражнениям')+' · '+extra.length,extra,progressItem)
+      +detail('Как подошли комплексы',routines,routineSummary)
+      +'<details class="sources"><summary>Как считаем прогресс '+icon('down')+'</summary>'
+      +'<p class="subtle">Сравниваем последний результат с предыдущим выполненным заданием в том же комплексе, с тем же числом подходов и отдыхом. Прошлая запись может быть старше четырёх недель.</p>'
+      +'<p class="subtle">Считаем повторы или время. Отмечаем, если сделал больше без роста усилия или тот же объём дался легче. Разминку и разгрузку в сравнение не включаем.</p>'
+      +'<p class="subtle">Выделяем комплекс, если ты выбрал «Подходит» хотя бы дважды, включая последний раз, без других оценок за период. При этом на каждом занятии нужно выполнить все основные упражнения без отметок «Тяжело».</p></details>'
+      +'<button type="button" class="text-btn" data-action="copy-progress">Скопировать сводку без заметок '+icon('right')+'</button>'
+      +'<label class="field" hidden id="manual-copy">Выдели и скопируй сводку<textarea readonly></textarea></label></section>';
+  }
+  async function copyProgress() {
+    const {sessions,start} = M.progress(state.history);
+    const text = ['Раунды · '+start+' — '+localToday(), ...sessions.map(h=>{
+      const title = h.plan?.title || kinds[h.kind];
+      const rows = h.results.filter(r=>byId.get(r.id).group!=='warmup').map(r=>{
+        const i=byId.get(r.id);
+        return i.name+' ('+i.load+') — '+resultDose(r,i)+(r.sets?' · '+efforts[r.effort]:'');
+      });
+      return [h.date+' · '+title+(h.plan?.reduced?' · Облегчённое':'')+(h.fit?' · '+fits[h.fit]:''),...rows].join('\n');
+    })].join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      show('Сводка скопирована без личных заметок.');
+    } catch {
+      const label = document.getElementById('manual-copy');
+      if (!label) return;
+      label.hidden=false;
+      const field=label.querySelector('textarea');
+      field.value=text; field.focus(); field.select();
+    }
   }
   function nextWorkout(history) {
     const month = currentMonth(state), now = localToday();
@@ -367,19 +453,18 @@
       return '<div class="history-row"><div><strong>'+esc(item.name)+'</strong><span class="dose">'+(b.reps?'Повторы'+(item.side?' на сторону':''):'Время')+'</span></div>'
         +'<div class="history-change"><span><span class="sr-only">Результат </span>'+old+'</span>'+icon('arrow')+'<strong><span class="sr-only">План </span>'+goal+'</strong></div></div>';
     }).join('');
-    return '<section class="next-workout"><h2>'+esc(next.title)+'</h2><p class="routine-focus">'+(date===now?'Сегодня':pretty(date))+' · '+length(next.seconds)+'</p>'
+    return '<section class="next-workout"><h2>'+esc(next.title)+'</h2><p class="routine-focus">План на '+(date===now?'сегодня':pretty(date))+' · '+length(next.seconds)+'</p>'
       +(comparisons?'<p class="subtle">Результат за '+pretty(previous.date)+' и план на '+pretty(date)+'</p>'+comparisons:'')
       +'<p class="subtle">'+esc(next.why)+'</p><button type="button" class="text-btn" data-open-date="'+date+'">Открыть план '+icon('right')+'</button></section>';
   }
   function historyPage() {
-    const history = (state?.history || []).slice().sort((a,b)=>b.date.localeCompare(a.date));
-    const head = '<div class="page-head"><h1 class="view-title">Дневник</h1>'
-      +(history.length?'<p class="routine-focus">Записано '+history.length+' '+plural(history.length,'занятие','занятия','занятий')+'</p>':'')+'</div>';
+    const history = (state?.history || []).filter(h=>h.date<=localToday()).sort((a,b)=>b.date.localeCompare(a.date));
+    const head = '<div class="page-head"><h1 class="view-title">Дневник</h1></div>';
     if (!history.length) return head+'<div class="empty-state"><h2>Пока нет записей</h2><p>После занятия нажми «Записать результат». Здесь появятся повторы, время и твоя оценка нагрузки.</p><button class="button" type="button" data-action="today">К плану на сегодня '+icon('arrow')+'</button></div>';
     const used = new Set(history.flatMap(h=>h.results.map(r=>r.id)));
     if (!used.has(historyFilter)) historyFilter='';
     const shown = history.filter(h=>!historyFilter || h.results.some(r=>r.id===historyFilter));
-    return head+nextWorkout(history)+'<div class="history-tools"><h2>Прошлые занятия</h2><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div>'
+    return head+progressPanel(history)+nextWorkout(history)+'<div class="history-tools"><h2>Прошлые занятия · '+history.length+'</h2><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div>'
       +'<div class="history-cards">'+shown.map((h,index)=>{
         const title = h.plan?.title || kinds[h.kind];
         const date = cap(dateFmt(h.date,{weekday:'short',day:'numeric',month:'long',year:'numeric'}));
@@ -391,6 +476,7 @@
         }).join('');
         return '<details class="history-card" '+(expanded?'open':'')+'><summary class="routine-head" id="entry-'+h.date+'"><span><strong>'+esc(title)+'</strong>'
           +'<span class="dose">'+date+(h.plan?.number?' · Занятие '+h.plan.number+' из 8':'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
+          +(h.fit || h.note ? '<div class="entry-feedback">'+(h.fit?'<strong>'+fits[h.fit]+'</strong>':'')+(h.note?'<p>'+esc(h.note)+'</p>':'')+'</div>':'')
           +results+'<button class="text-btn" type="button" data-open-date="'+h.date+'">План этого занятия '+icon('right')+'</button></details>';
       }).join('')+'</div>';
   }
@@ -490,7 +576,11 @@
       const unit = b.circuit ? 'Секунд за круг' : i.group==='sport' ? 'Секунд в раунде' : 'Секунд в подходе';
       const countsLabel = b.circuit ? 'Повторы по кругам' : 'Повторы по подходам'+(i.side?' на сторону':'');
       return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend><p class="subtle">'+esc(i.load)+' · В плане: '+esc(dose(i,b))+'</p>'+(last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+': '+esc(resultDose(last.result,i))+', '+efforts[last.result.effort].toLowerCase()+'.</p>':'')+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label><label class="field">'+(strength?countsLabel:unit)+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label><label class="field">Усилие<select name="effort" required><option value="">Как далось?</option>'+Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label></div>'+(strength?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех '+(b.circuit?'кругов':'подходов')+' или повторы через запятую.</p>':'')+'</fieldset>';
-    }).join('')+'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
+    }).join('')+'<fieldset class="options-list workout-fit"><legend>Как тебе занятие?</legend>'
+      +'<p class="subtle" id="fit-hint">Можно пропустить. Если выберешь «Хочу легче», на следующем основном занятии будет по одному подходу или раунду.</p>'
+      +'<div class="fit-choices">'+Object.entries({...fits,'':'Без оценки'}).map(([v,n])=>'<label><input type="radio" name="fit" value="'+v+'" '+(v?'':'checked')+' aria-describedby="fit-hint">'+n+'</label>').join('')+'</div>'
+      +'<label class="field">Что помогло или мешало? <input type="text" name="note" maxlength="160" autocomplete="off" placeholder="Например, к концу терял равновесие"></label></fieldset>'
+      +'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
   function route() { const key=location.hash.slice(1); return Object.hasOwn(views,key)?key:'today'; }
   function nav() {
@@ -557,6 +647,7 @@
       return;
     }
     const a=button.dataset.action;
+    if (a==='copy-progress') { copyProgress(); return; }
     if (a==='stop-month' && state?.month) {
       const {month,...next}=state;
       if (save(next)) { go('routines'); show('Программа остановлена. Записи в дневнике сохранены.'); }
@@ -650,7 +741,8 @@
     }
     if(!results.some(r=>r.sets)) return formError('result-error','Запиши хотя бы один выполненный подход.',form.querySelector('[name="sets"]'));
     if(p.kind==='strength' && !results.some(r=>r.sets && byId.get(r.id).group==='strength')) return formError('result-error','Чтобы отметить силовую тренировку, запиши хотя бы один силовой подход.',form.querySelector('.result-row[data-id="'+p.blocks.find(b=>byId.get(b.id).group==='strength').id+'"] [name="sets"]'));
-    const updated={...state,history:[...state.history,{date:activeDay,kind:p.kind,plan:p,results}]};
+    const fit=form.elements.fit.value || undefined, note=form.elements.note.value.trim() || undefined;
+    const updated={...state,history:[...state.history,{date:activeDay,kind:p.kind,plan:p,results,fit,note}]};
     // Another tab can start the month while a previous workout is still running.
     if (p.month!==state.month && p.date<=state.month && state.month<p.nextStrength) updated.month=p.nextStrength;
     if(save(updated)){
