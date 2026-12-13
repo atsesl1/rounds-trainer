@@ -1,0 +1,165 @@
+(() => {
+  'use strict';
+
+  // Keep the plan shown on the home screen ready for Safari's user-initiated play().
+  let cached;
+  function prepare(plan, voiceEnabled) {
+    const key = JSON.stringify([voiceEnabled, plan.transition, plan.blocks.map(b => [b.id, b.sets, b.reps, b.work, b.rest])]);
+    if (cached?.key === key) return cached;
+    const entry = {key};
+    cached = entry;
+    entry.promise = RoundsTrack.prepare(plan, {voiceEnabled}).then(track => {
+      entry.track = track;
+      return track;
+    }).catch(error => {
+      if (cached === entry) cached = null;
+      throw error;
+    });
+    return entry;
+  }
+
+  function open(plan, container, onChange, onTime) {
+    const audio = document.createElement('audio');
+    audio.preload = 'auto';
+    container.append(audio);
+    let state = 'idle', url = '', generation = 0, pendingSeek = null;
+    let hasSession = false, previousType;
+    const session = navigator.mediaSession;
+    const position = () => pendingSeek ?? audio.currentTime;
+
+    function change(next) {
+      if (next === state || state === 'closed') return;
+      state = next;
+      if (hasSession && session) {
+        try {
+          session.playbackState = next === 'running' ? 'playing' : next === 'ended' ? 'none' : 'paused';
+        } catch { /* Native transport controls are optional. */ }
+      }
+      onChange(next);
+    }
+
+    function action(name, handler) {
+      try { session?.setActionHandler(name, handler); } catch { /* Optional OS control. */ }
+    }
+
+    function useSession() {
+      if (hasSession) return;
+      hasSession = true;
+      try {
+        if (navigator.audioSession) {
+          previousType = navigator.audioSession.type;
+          navigator.audioSession.type = 'playback';
+        }
+      } catch { /* The audio element also works with the default session. */ }
+      try {
+        if (session && window.MediaMetadata) {
+          session.metadata = new MediaMetadata({title: plan.title, artist: 'Раунды',
+            artwork: [{src: new URL('icon-192.png', document.baseURI).href, sizes:'192x192', type:'image/png'}]});
+        }
+      } catch { /* Playback is independent of the Lock Screen artwork. */ }
+      action('play', play);
+      action('pause', () => audio.pause());
+      action('seekto', details => {
+        if (Number.isFinite(audio.duration) && Number.isFinite(details.seekTime)) {
+          audio.currentTime = Math.max(0, Math.min(audio.duration, details.seekTime));
+        }
+      });
+    }
+
+    async function play() {
+      if (!url || (state !== 'ready' && state !== 'paused')) return;
+      const owner = generation;
+      useSession();
+      change('starting');
+      try {
+        await audio.play();
+        if (owner === generation && state === 'starting' && !audio.paused) change('running');
+      } catch (error) {
+        if (owner !== generation || state !== 'starting') return;
+        if (error.name === 'AbortError') change('paused');
+        else change(error.name === 'NotAllowedError' ? 'ready' : 'error');
+      }
+    }
+
+    function load(voiceEnabled, start, from) {
+      const owner = ++generation;
+      pendingSeek = from;
+      change('loading');
+      audio.pause();
+      function install(track) {
+        if (owner !== generation) return;
+        // The spoken ending is longer than the chime-only ending.
+        if (from >= track.workoutSeconds) { change('ended'); return; }
+        const old = url;
+        url = URL.createObjectURL(track.blob);
+        audio.src = url;
+        audio.load();
+        if (old) URL.revokeObjectURL(old);
+        if (from) audio.currentTime = from;
+        change(start ? 'ready' : 'paused');
+        if (start) play();
+      }
+      const failed = () => { if (owner === generation) change('error'); };
+      try {
+        const entry = prepare(plan, voiceEnabled);
+        if (entry.track) install(entry.track);
+        else entry.promise.then(install).catch(failed);
+      } catch { failed(); }
+    }
+
+    function sync() {
+      // Events may be delayed while iOS suspends the page. Read the actual media state on return.
+      if (!['running', 'paused'].includes(state)) return;
+      if (audio.ended || (Number.isFinite(audio.duration) && audio.currentTime >= audio.duration)) change('ended');
+      else if (audio.paused) change('paused');
+      else change('running');
+    }
+
+    audio.onloadedmetadata = () => {
+      if (pendingSeek !== null && state !== 'loading') {
+        const target = Math.min(pendingSeek, audio.duration);
+        if (Number.isFinite(target) && Math.abs(audio.currentTime - target) > 0.4) audio.currentTime = target;
+        pendingSeek = null;
+      }
+      onTime();
+    };
+    audio.onplaying = () => {
+      if (!audio.paused && (state === 'starting' || state === 'paused')) change('running');
+    };
+    audio.onpause = () => {
+      if (audio.paused && !audio.ended && (state === 'running' || state === 'starting')) change('paused');
+    };
+    audio.onended = () => { if (audio.ended) change('ended'); };
+    audio.onerror = () => { if (audio.error && state !== 'loading') change('error'); };
+    audio.ontimeupdate = onTime;
+    audio.onseeked = () => { sync(); onTime(); };
+
+    function close() {
+      generation++;
+      state = 'closed';
+      audio.onloadedmetadata = audio.onplaying = audio.onpause = audio.onended = null;
+      audio.onerror = audio.ontimeupdate = audio.onseeked = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      audio.remove();
+      if (url) URL.revokeObjectURL(url);
+      if (hasSession) {
+        for (const name of ['play', 'pause', 'seekto']) action(name, null);
+        if (session) {
+          try { session.metadata = null; session.playbackState = 'none'; } catch { /* Optional OS controls. */ }
+        }
+        try {
+          if (previousType !== undefined) navigator.audioSession.type = previousType;
+        } catch { /* The OS may already have released this session. */ }
+      }
+    }
+    return {load, play, pause: () => audio.pause(), position, sync, close};
+  }
+
+  globalThis.RoundsPlayback = {
+    available: /^https?:$/.test(location.protocol),
+    prime(plan, voiceEnabled) { prepare(plan, voiceEnabled).promise.catch(() => {}); },
+    open,
+  };
+})();

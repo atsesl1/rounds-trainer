@@ -1,0 +1,139 @@
+(() => {
+  'use strict';
+
+  const sampleRate = 16000, bytesPerSample = 2;
+  let loading;
+
+  async function loadVoice() {
+    const [index, recording] = await Promise.all([fetch('./coach-ru.json'), fetch('./coach-ru.pcm')]);
+    if (!index.ok || !recording.ok) throw Error('Не удалось загрузить голос тренировки.');
+    const [{sampleRate: rate, clips}, pcm] = await Promise.all([index.json(), recording.blob()]);
+    if (rate !== sampleRate || pcm.size % bytesPerSample !== 0) throw Error('Неподдерживаемый формат голоса.');
+    const voice = new Map();
+    for (const [key, [start, length]] of Object.entries(clips)) {
+      if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length <= 0 ||
+          (start + length) * bytesPerSample > pcm.size) throw Error('Повреждена запись подсказки: ' + key);
+      voice.set(key, pcm.slice(start * bytesPerSample, (start + length) * bytesPerSample));
+    }
+    return voice;
+  }
+
+  function preload() {
+    if (!loading) loading = loadVoice().catch(error => { loading = null; throw error; });
+    return loading;
+  }
+
+  function phaseClips(phase, block, item) {
+    if (phase.kind === 'ready') return [];
+    if (phase.kind === 'rest') return ['rest', 'time:' + phase.seconds];
+    const name = 'name:' + item.id;
+    const dose = block.reps ? ['reps:' + block.reps] : ['time:' + block.work];
+    if (item.side && block.reps) dose.push('per-side');
+    if (phase.kind === 'transition') return ['next', name, ...dose, 'prepare', 'time:' + phase.seconds];
+
+    const clips = item.group === 'warmup' ? ['warmup'] : [(item.group === 'sport' ? 'round:' : 'set:') + phase.set];
+    if (item.group !== 'warmup' && phase.sets > 1) clips.push('of:' + phase.sets);
+    clips.push(name);
+    if (item.sideCues) clips.push('first:' + item.id);
+    if (item.roundCues) clips.push('lead:' + ((phase.set - 1) % item.roundCues.length));
+    return [...clips, ...dose];
+  }
+
+  function timeline(plan) {
+    const model = globalThis.RoundsModel;
+    const items = new Map(globalThis.RoundsCatalog.items.map(item => [item.id, item]));
+    const blocks = new Map(plan.blocks.map(block => [block.id, block]));
+    const phases = model.playerPhases(plan);
+    if (!phases.length) throw Error('В плане нет упражнений.');
+    const cues = [];
+    let at = 0;
+    for (const [index, phase] of phases.entries()) {
+      if (!Number.isSafeInteger(phase.seconds) || phase.seconds <= 0 || at + phase.seconds > 1805)
+        throw Error('Проверь длительность тренировки.');
+      const item = items.get(phase.id), block = blocks.get(phase.id);
+      const boundary = {at, tone: phase.kind === 'work' ? 784 : 523, clips:phaseClips(phase, block, item)};
+      cues.push(boundary);
+      if (phase.kind === 'work' && item.sideCues) {
+        cues.push({at:at + phase.seconds / 2, clips:['change:' + item.id, 'second:' + item.id]});
+      }
+      for (let seconds = Math.min(5, phase.seconds); seconds >= 1; seconds--) {
+        if (!model.roundCountdown(phase, phases[index + 1], seconds, items)) break;
+        const time = at + phase.seconds - seconds;
+        const clips = ['count:' + seconds];
+        if (time === at) boundary.clips = clips;
+        else cues.push({at:time, clips});
+      }
+      at += phase.seconds;
+    }
+    cues.push({at, tone:988, clips:['finish']});
+    cues.sort((a, b) => a.at - b.at);
+    return {phases, cues, workoutSeconds:at};
+  }
+
+  function tone(frequency) {
+    const samples = new Int16Array(Math.round(sampleRate * 0.18));
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / sampleRate;
+      const envelope = Math.min(1, t / 0.01) * Math.exp(-t * 26);
+      samples[i] = Math.round(6800 * envelope * Math.sin(2 * Math.PI * frequency * t));
+    }
+    return new Blob([samples]);
+  }
+
+  function wavHeader(bytes) {
+    const data = new ArrayBuffer(44), view = new DataView(data);
+    const id = (offset, chars) => {
+      for (let i = 0; i < chars.length; i++) view.setUint8(offset + i, chars.charCodeAt(i));
+    };
+    id(0, 'RIFF'); view.setUint32(4, bytes + 36, true); id(8, 'WAVE'); id(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * bytesPerSample, true);
+    view.setUint16(32, bytesPerSample, true); view.setUint16(34, 16, true);
+    id(36, 'data'); view.setUint32(40, bytes, true);
+    return data;
+  }
+
+  function render(cues, voice) {
+    // Blob slices share the source recording and silence. A 30-minute track needs no 55 MiB JS buffer.
+    const second = new Blob([new Uint8Array(sampleRate * bytesPerSample)]);
+    const tones = new Map([523, 784, 988].map(hz => [hz, tone(hz)]));
+    const parts = [];
+    let written = 0;
+    function padTo(sample) {
+      let gap = sample - written;
+      while (gap >= sampleRate) { parts.push(second); gap -= sampleRate; }
+      if (gap > 0) parts.push(second.slice(0, gap * bytesPerSample));
+      written = sample;
+    }
+    for (const [i, cue] of cues.entries()) {
+      const next = cues[i + 1]?.at ?? Infinity;
+      padTo(Math.round(cue.at * sampleRate));
+      const clips = cue.tone ? [tones.get(cue.tone)] : [];
+      if (voice) for (const key of cue.clips) {
+        const clip = voice.get(key);
+        if (!clip) throw Error('Отсутствует запись подсказки: ' + key);
+        clips.push(clip);
+      }
+      for (const [j, clip] of clips.entries()) {
+        const pause = j ? Math.round(0.055 * sampleRate) : 0;
+        const samples = clip.size / bytesPerSample;
+        // A new timed cue takes precedence over any optional trailing words.
+        if (written + pause + samples > Math.round(next * sampleRate)) break;
+        if (pause) padTo(written + pause);
+        parts.push(clip);
+        written += samples;
+      }
+    }
+    return new Blob([wavHeader(written * bytesPerSample), ...parts], {type:'audio/wav'});
+  }
+
+  async function prepare(plan, {voiceEnabled = true, signal} = {}) {
+    signal?.throwIfAborted();
+    const {phases, cues, workoutSeconds} = timeline(plan);
+    const voice = voiceEnabled ? await preload() : null;
+    signal?.throwIfAborted();
+    return {blob:render(cues, voice), phases, workoutSeconds};
+  }
+
+  globalThis.RoundsTrack = {prepare, preload};
+})();

@@ -308,6 +308,7 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
 .player-controls { display: grid; gap: 8px; margin-top: clamp(22px, 5vh, 36px); }
 .player-controls button { min-height: 48px; }
 .player-controls .player-sound { justify-self: center; }
+.player-playback { color: var(--muted); font-size: .9rem; text-align: center; }
 .player-voice-label { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; color: var(--forest); font-weight: 650; cursor: pointer; }
 .player-voice { width: 20px; height: 20px; margin: 0; accent-color: var(--forest); }
 .player-voice-notice { text-align: center; color: var(--muted); font-size: .9rem; }

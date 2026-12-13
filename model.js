@@ -236,6 +236,16 @@
     return phases;
   }
 
+  function playerPhases(plan) {
+    const phases = workoutPhases(plan);
+    // Older plans can start with a round, with no preceding warm-up or transition.
+    const first = phases[0];
+    if (first && globalThis.RoundsCatalog.items.find(item => item.id === first.id)?.group === 'sport') {
+      phases.unshift({...first, kind: 'ready', seconds: 5});
+    }
+    return phases;
+  }
+
   const russianPlural = new Intl.PluralRules('ru');
   function spokenCount(n, one, few, many) {
     const forms = {one, few, many};
@@ -279,5 +289,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, phaseAnnouncement, sideInstruction, roundCountdown};
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown};
 })();

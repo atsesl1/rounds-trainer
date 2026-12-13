@@ -160,6 +160,7 @@
     const canStart = activeDay===now && !logged && p.blocks.length>0;
     let buttons = actionVisible ? '<button type="button" class="cta" data-action="'+action[0]+'">'+action[1]+' '+icon('arrow')+'</button>' : '';
     if (canStart) {
+      RoundsPlayer.prime(p);
       buttons = '<div class="workout-actions"><button type="button" class="cta" data-action="start">'+icon('play')+'Начать тренировку</button>'+
         '<button type="button" class="text-btn" data-action="'+action[0]+'">'+action[1]+'</button></div>';
     }

@@ -10,12 +10,12 @@
   }
 
   function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord} = {}) {
-    const phases = RoundsModel.workoutPhases(plan);
+    const phases = RoundsModel.playerPhases(plan);
     if (!phases.length || document.querySelector('.workout-player[open]')) return;
     const items = new Map(RoundsCatalog.items.map(item => [item.id, item]));
     const blocks = new Map(plan.blocks.map(block => [block.id, block]));
-    // Older plans can start with a round, with no preceding warm-up or transition.
-    if (items.get(phases[0].id).group === 'sport') phases.unshift({...phases[0], kind:'ready', seconds:5});
+    let total = 0;
+    const ends = phases.map(phase => (total += phase.seconds * 1000));
     const dialog = document.createElement('dialog');
     dialog.className = 'workout-player';
     dialog.setAttribute('aria-label', 'Таймер тренировки');
@@ -25,9 +25,10 @@
       + '<h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p></div>'
       + '<div class="player-time" role="timer" aria-label="Оставшееся время"></div>'
       + '<div class="player-next"><span>Далее</span><strong></strong></div>'
-      + '<div class="player-controls"><div class="player-voice-options"><label class="player-voice-label"><input type="checkbox" class="player-voice">Голосовые подсказки</label>'
+      + '<div class="player-controls"><p class="player-playback" role="status" hidden></p><div class="player-voice-options"><label class="player-voice-label"><input type="checkbox" class="player-voice">Голосовые подсказки</label>'
       + '<div class="player-voice-notice" hidden><p role="status"></p><button type="button" class="text-btn player-retry">Повторить подсказку</button></div></div>'
       + '<button type="button" class="button player-primary" autofocus>Пауза</button>'
+      + '<button type="button" class="button secondary player-foreground" hidden>С открытым экраном</button>'
       + '<button type="button" class="button secondary player-leave" hidden>Закончить без записи</button>'
       + '<button type="button" class="text-btn player-sound" hidden>Включить звук</button></div></div>';
     const element = name => dialog.querySelector('.player-' + name);
@@ -35,16 +36,17 @@
     const sideText = element('side');
     const timer = element('time'), next = element('next'), primary = element('primary');
     const leave = element('leave'), sound = element('sound');
+    const playbackNote = element('playback'), foreground = element('foreground');
     const voiceToggle = element('voice'), notice = element('voice-notice'), retry = element('retry');
-    let index = 0, mode = 'running', timeout, remaining, speechOnReturn = false;
+    let index = 0, mode = 'idle', timeout, pausedAt = 0, startedAt, speechOnReturn = false;
     let lastCount = '', currentSide = '';
     const voice = RoundsVoice.create(voiceStatus);
-    voiceToggle.checked = voice.supported && voiceEnabled;
-    voiceToggle.disabled = !voice.supported;
+    let media = globalThis.RoundsPlayback?.available ? RoundsPlayback.open(plan, dialog, mediaChanged, () => tick()) : null;
+    voiceToggle.checked = (media || voice.supported) && voiceEnabled;
+    voiceToggle.disabled = !media && !voice.supported;
     retry.hidden = !voice.supported;
-    if (!voice.supported) voiceStatus('В этом браузере голосовые подсказки недоступны.');
+    if (!media && !voice.supported) voiceStatus('В этом браузере голосовые подсказки недоступны.');
     element('plan').textContent = plan.title;
-    let deadline = Date.now() + phases[0].seconds * 1000;
 
     function soundStatus(ok) {
       if (mode === 'running' || mode === 'paused') sound.hidden = ok !== false;
@@ -79,6 +81,10 @@
     voiceToggle.onchange = () => {
       voiceEnabled = voiceToggle.checked;
       try { localStorage.setItem(voiceKey, voiceEnabled ? 'on' : 'off'); } catch { /* The choice still applies in this tab. */ }
+      if (media) {
+        media.load(voiceEnabled, mode === 'running', media.position());
+        return;
+      }
       if (voiceEnabled) repeatCue();
       else { voice.stop(); voiceStatus(''); }
     };
@@ -108,8 +114,31 @@
         upcoming += ' · ' + clock(after.seconds);
       }
       next.querySelector('strong').textContent = upcoming;
-      primary.textContent = mode === 'paused' ? 'Продолжить' : 'Пауза';
-      leave.hidden = mode !== 'paused';
+    }
+
+    function controls() {
+      const buttons = {loading:'Готовим аудио…', starting:'Запуск…', ready:'Начать со звуком',
+        paused:'Продолжить', running:'Пауза', error:'Повторить запуск'};
+      primary.textContent = buttons[mode];
+      primary.disabled = mode === 'loading' || mode === 'starting';
+      leave.hidden = mode === 'running';
+      foreground.hidden = mode !== 'error';
+      voiceToggle.disabled = primary.disabled || mode === 'error' || (!media && !voice.supported);
+      const notes = {running:'Экран можно заблокировать.', ready:'Дорожка готова. Нажми, чтобы включить звук.',
+        error:'Не удалось запустить фоновое аудио. Можно повторить запуск или продолжить с открытым экраном.'};
+      const note = media ? notes[mode] : '';
+      playbackNote.hidden = !note;
+      playbackNote.textContent = note || '';
+    }
+
+    function mediaChanged(state) {
+      if (mode === 'closed' || mode === 'finished') return;
+      clearTimeout(timeout);
+      if (state === 'ended') { finish(); return; }
+      mode = state;
+      stage();
+      controls();
+      tick();
     }
 
     function finish() {
@@ -120,35 +149,35 @@
       dose.textContent = '';
       sideText.textContent = '';
       timer.textContent = '0:00';
-      next.hidden = sound.hidden = true;
+      next.hidden = sound.hidden = playbackNote.hidden = foreground.hidden = true;
       element('voice-options').hidden = true;
       primary.textContent = onRecord ? 'Записать результат' : 'К плану';
+      primary.disabled = false;
       leave.textContent = 'К плану';
       leave.hidden = !onRecord;
-      onActive?.(false);
+      if (!media) onActive?.(false);
       primary.focus();
     }
 
     function tick(repeatSpeech = false) {
       clearTimeout(timeout);
-      if (mode !== 'running') return;
+      if (mode !== 'running' && mode !== 'paused') return;
       const now = Date.now(), previous = index;
-      while (now >= deadline) {
-        index++;
-        if (index >= phases.length) {
-          onPhase?.(null);
-          finish();
-          announce(null);
-          return;
-        }
-        deadline += phases[index].seconds * 1000;
+      const elapsed = media ? media.position() * 1000 : mode === 'paused' ? pausedAt : now - startedAt;
+      const nextIndex = ends.findIndex(end => elapsed < end);
+      if (nextIndex === -1) {
+        // The media file includes a short finish announcement after the last interval.
+        if (media) timer.textContent = '0:00';
+        else { onPhase?.(null); finish(); announce(null); }
+        return;
       }
+      index = nextIndex;
       if (index !== previous) {
         stage();
-        soundStatus(onPhase?.(phases[index]));
+        if (!media) soundStatus(onPhase?.(phases[index]));
       }
       const phase = phases[index], item = items.get(phase.id);
-      remaining = deadline - now;
+      const remaining = ends[index] - elapsed;
       const seconds = Math.ceil(remaining / 1000);
       timer.textContent = clock(seconds);
       const side = RoundsModel.sideInstruction(phase, item, seconds, false);
@@ -158,31 +187,38 @@
         sideText.textContent = side;
       }
 
-      const count = RoundsModel.roundCountdown(phase, phases[index + 1], seconds, items);
-      if (count) {
-        if (count !== lastCount || index !== previous) say(count, deadline - (seconds - 1) * 1000);
-      } else if (index !== previous || repeatSpeech) announce(phase, seconds);
-      else if (sideChanged && side) say(RoundsModel.sideInstruction(phase, item, seconds));
-      lastCount = count;
-      timeout = setTimeout(tick, remaining % 1000 || 1000);
+      if (!media && mode === 'running') {
+        const count = RoundsModel.roundCountdown(phase, phases[index + 1], seconds, items);
+        if (count) {
+          if (count !== lastCount || index !== previous) say(count, now + remaining - (seconds - 1) * 1000);
+        } else if (index !== previous || repeatSpeech) announce(phase, seconds);
+        else if (sideChanged && side) say(RoundsModel.sideInstruction(phase, item, seconds));
+        lastCount = count;
+      }
+      if (mode === 'running') timeout = setTimeout(tick, Math.ceil(remaining % 1000) || 1000);
     }
 
     function pause() {
+      if (media) { media.pause(); return; }
       tick();
       if (mode !== 'running') return;
+      pausedAt = Date.now() - startedAt;
       clearTimeout(timeout);
       mode = 'paused';
       voice.stop();
       onActive?.(false);
       stage();
+      controls();
     }
 
     function visibility() {
       if (document.hidden) return;
+      if (media) { media.sync(); tick(); return; }
       if (mode === 'running') tick(speechOnReturn);
       else if (mode === 'finished' && speechOnReturn) announce(null);
     }
     function leavePage() {
+      if (media) return;
       speechOnReturn = mode === 'running' && voiceToggle.checked;
       voice.stop();
     }
@@ -191,7 +227,9 @@
       mode = 'closed';
       clearTimeout(timeout);
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pageshow', visibility);
       window.removeEventListener('pagehide', leavePage);
+      media?.close();
       voice.close();
       onActive?.(false);
       onRelease?.();
@@ -204,13 +242,28 @@
     primary.onclick = () => {
       if (mode === 'finished') return close(true);
       if (mode === 'running') return pause();
-      gesture();
-      deadline = Date.now() + remaining;
+      if (mode === 'error') return media.load(voiceEnabled, true, media.position());
+      if (media) return media.play();
+      startForeground();
+    };
+
+    function startForeground() {
+      if (media) {
+        pausedAt = media.position() * 1000;
+        media.close();
+        media = null;
+        voiceToggle.checked = voice.supported && voiceEnabled;
+        if (!voice.supported) voiceStatus('В этом браузере голосовые подсказки недоступны.');
+      }
+      startedAt = Date.now() - pausedAt;
       mode = 'running';
+      gesture();
       stage();
+      controls();
       onActive?.(true);
       tick(true);
-    };
+    }
+    foreground.onclick = startForeground;
     sound.onclick = gesture;
     leave.onclick = () => close(false);
     dialog.addEventListener('cancel', event => {
@@ -220,14 +273,17 @@
     });
     dialog.addEventListener('close', () => close(false));
     document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pageshow', visibility);
     window.addEventListener('pagehide', leavePage);
     document.body.append(dialog);
     stage();
+    timer.textContent = clock(phases[0].seconds);
     dialog.showModal();
-    gesture();
-    onActive?.(true);
-    tick(true);
+    if (media) media.load(voiceEnabled, true, 0);
+    else startForeground();
   }
 
-  globalThis.RoundsPlayer = {open};
+  globalThis.RoundsPlayer = {open, prime(plan) {
+    if (globalThis.RoundsPlayback?.available) RoundsPlayback.prime(plan, voiceEnabled);
+  }};
 })();
