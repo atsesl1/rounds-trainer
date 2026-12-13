@@ -9,6 +9,18 @@ globalThis.RoundsCatalog = {
     vorotyntsev: 'А. И. Воротынцев. «Гири. Спорт сильных и здоровых», 2002',
     dobrovolsky: 'А. С. Добровольский. «Гиревой спорт. Классический толчок двух гирь», 2016',
   },
+  month: [
+    {focus:'Стойка и равновесие', ids:['ivanov-lesson','bell-circuit']},
+    {focus:'Быстрота и сила', ids:['speed-circuit','bell-sets']},
+    {focus:'Темп и выносливость', ids:['step-tempo','bell-circuit']},
+    {focus:'Закрепление в спокойном темпе', ids:['ivanov-lesson','minute-stations']},
+  ],
+  monthRefs: [
+    ['denisov','PDF с. 3, 8 · три занятия в неделю и распределение нагрузки в течение месяца'],
+    ['gradopolov','с. 255–257 · задачи по дням и учёт усилия'],
+    ['vorotyntsev','PDF с. 227–228, 233–234, 237–238 · первый месяц, облегчённая последняя неделя и дневник'],
+    ['polyakov','с. 42 · коррекция нагрузки по самочувствию'],
+  ],
   routines: [
     {
       id:'ivanov-lesson', name:'Первый урок Иванова', focus:'Координация и равновесие',

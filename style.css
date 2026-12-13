@@ -220,6 +220,28 @@ dialog::backdrop { background: rgb(10 27 19 / 60%) }
 .block-main { display: flex; flex-direction: column; align-items: flex-start }
 .block-main .block-title { font-weight: 740; font-size: clamp(1.02rem,1.55vw,1.22rem); line-height: 1.28; letter-spacing: -.019em; overflow-wrap: anywhere }
 .transition-note { margin-top: 12px }
+.month { max-width: 760px; margin-bottom: 30px; background: var(--tint); padding-inline: clamp(16px, 3vw, 26px); border-radius: 12px }
+.month .dose { color: #435647 }
+.month-body { padding-bottom: 18px }
+.month-body > * + * { margin-top: 16px }
+.month .routine-confirm { margin-block: 4px 8px; padding-top: 4px }
+.month .option-row { padding-block: 8px; border-color: #becab6 }
+.month-week { margin-block: 24px }
+.month-week h3 { font-size: 1.03rem; line-height: 1.4; margin-bottom: 8px }
+.month-row { display: grid; width: 100%; gap: 10px; grid-template-columns: 4.4rem minmax(0, 1fr) auto; align-items: center; padding-block: 10px; text-align: start; border-top: 1px solid #becab6; line-height: 1.3 }
+.month-row .dose { display: block; margin-top: 2px }
+.month-date { color: var(--forest); font-size: .9rem; font-variant-numeric: tabular-nums }
+.month-progress { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 48px; font-size: .94rem; font-weight: 650; color: var(--forest); text-decoration: none }
+.month-progress span:last-child { text-decoration: underline; text-underline-offset: .2em }
+.month-progress + .week-panel { margin-top: 12px }
+@media (hover: hover) {
+  button.month-row:hover strong, .month-progress:hover span { text-decoration: underline; text-underline-offset: .2em }
+}
+@media (max-width: 465px) {
+  .month-progress { padding-block: 10px }
+  .month .button { width: 100% }
+  .month-row { grid-template-columns: 3.8rem minmax(0, 1fr) auto; gap: 6px }
+}
 .routine-group { max-width: 760px }
 .routine-group + .routine-group { margin-top: 36px }
 .routine-group > h2 { font-size: 1.15rem; color: var(--forest); margin-bottom: 12px }

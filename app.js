@@ -56,12 +56,15 @@
     const p = h.plan;
     if (p===undefined) return true;
     if (!p || p.date!==h.date || p.kind!==h.kind || !validKey(p.nextStrength) ||
+        (p.month!==undefined && (!validKey(p.month) || p.month>p.date)) ||
+        (p.number!==undefined && !inRange(p.number,1,8)) ||
+        (p.reduced!==undefined && typeof p.reduced!=='boolean') ||
         typeof p.title!=='string' || typeof p.why!=='string' || !inRange(p.minutes,0,30) ||
         !inRange(p.seconds,0,1800) || !inRange(p.transition,0,1800) || !Array.isArray(p.blocks) ||
         p.blocks.length!==ids.size) return false;
     return p.blocks.every(b=>b && ids.delete(b.id) && inRange(b.sets,1,20) && inRange(b.reps,0,200) &&
       inRange(b.work,1,1800) && inRange(b.rest,0,1800) && inRange(b.seconds,1,1800) &&
-      ['pace','circuit','relax'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
+      ['pace','circuit','relax','increased'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
       (!b.circuit || b.sets<=2) && (b.window===undefined || b.window===b.work) &&
       typeof b.reason==='string' && (b.limit===undefined || typeof b.limit==='string'));
   }
@@ -71,6 +74,7 @@
       if (rawState===null) { state = null; storageIssue = ''; return; }
       const saved = JSON.parse(rawState);
       if (!saved || !validKey(saved.start) || !Array.isArray(saved.known) || saved.known.length>byId.size ||
+          (saved.month!==undefined && (!validKey(saved.month) || saved.month<saved.start)) ||
           !saved.known.every(id=>byId.has(id)) || !Array.isArray(saved.history) ||
           !saved.history.every(h=>validSession(h) && h.date>=saved.start) ||
           new Set(saved.history.map(h=>h.date)).size!==saved.history.length) throw Error();
@@ -167,7 +171,7 @@
       let note = '';
       if (block.circuit && !p.blocks[index - 1]?.circuit) {
         note = '<p class="plan-note">'+(block.sets === 1
-          ? 'Сегодня один круг. После полного круга без отметок «Тяжело» вернутся два.'
+          ? 'Сегодня один круг. Пройди упражнения ниже по одному разу.'
           : 'Два круга. Пройди упражнения ниже по одному разу, затем повтори их в том же порядке.')+'</p>';
       }
       return note+blockHtml(block, index, p.date);
@@ -176,7 +180,10 @@
   }
   function methodCard(p) {
     const routine=C.routines.find(r=>r.id===p.routine);
-    if (routine) return '<aside class="method-card"><span class="method-icon">'+icon('book')+'</span><h2>Методика комплекса</h2>'+routineMethod(routine)+'<p>'+esc(p.why)+'</p></aside>';
+    if (p.month && !routine) return '<aside class="method-card"><span class="method-icon">'+icon('book')+'</span><h2>Программа на месяц</h2><p>'+esc(p.why)+'</p>'
+      +(p.kind==='light'?'<p>Сначала переноси вес на месте, затем добавь шаг по Денисову и поворот по Иванову. Занятие можно пропустить, даты основных тренировок сохранятся.</p>':'')
+      +'<a href="#routines">Расписание на четыре недели '+icon('right')+'</a></aside>';
+    if (routine) return '<aside class="method-card"><span class="method-icon">'+icon('book')+'</span><h2>Методика комплекса</h2>'+routineMethod(routine)+(p.month?'':'<p>'+esc(p.why)+'</p>')+'</aside>';
     return '<aside class="method-card"><span class="method-icon">'+icon('book')+'</span><h2>Почему такой план</h2><p>'+esc(p.why)+'</p><details class="sources"><summary>Методика и источники '+icon('down')+'</summary><p>'+esc(C.sources.modern.note)+' '+sourceLink(C.sources.modern)+'</p><p>'+esc(C.sources.historic.note)+' '+sourceLink(C.sources.historic)+'</p><p>План начинается с двух силовых занятий в неделю. После каждого есть дни для лёгкого движения и восстановления. Длительность раундов и правило прибавки повторов подобраны для домашнего занятия с этим инвентарём.</p></details></aside>';
   }
   function routineMethod(r) {
@@ -195,13 +202,58 @@
     return n+' '+plural(n,'спортивный раунд','спортивных раунда','спортивных раундов');
   }
   function scheduledDate(s) {
+    if (!s.known.length && !s.history.length) return localToday();
     const p=M.plan(s,localToday());
     return p.kind==='strength' && !s.history.some(h=>h.date===p.date) ? p.date : p.nextStrength;
+  }
+  function currentMonth(s) {
+    const month = s && M.monthSchedule(s);
+    return month && localToday()<month.end ? month : null;
+  }
+  function monthCard(s, active, date) {
+    const ids = M.monthIds();
+    const missing = ids.filter(id=>!s.known.includes(id));
+    const preview = active ? s : {...s, known:ids, month:date};
+    const forecast = active || M.monthSchedule(preview);
+    const now = localToday();
+    const resume = C.routines.find(r=>r.id===s.routine)?.name;
+    const title = active ? 'Программа на месяц' : 'Бокс и гири на месяц';
+    const status = active ? 'Записано '+active.done+' из 8 основных занятий' : '4 недели · 8 основных и 4 лёгких занятия';
+    const dates = pretty(forecast.days[0].date)+' — '+pretty(M.addDays(forecast.end,-1));
+    function row(day, light) {
+      const key = light ? day.light : day.date;
+      const name = light ? 'Шаг и равновесие' : C.routines.find(r=>r.id===day.id).name;
+      const logged = day.done && (!light || s.history.some(h=>h.date===key && h.plan?.month===s.month));
+      const label = logged ? 'Записано' : key===now ? 'Сегодня' : key<now ? 'Пропущено' : '';
+      const kind = (light ? 'Лёгкое' : '№ '+day.number)+' · '+M.plan(preview,key,now).minutes+' мин';
+      const content = '<span class="month-date">'+esc(dateFmt(key,{day:'numeric',month:'short'}))+'</span>'
+        +'<span><strong>'+esc(name)+'</strong><span class="dose">'+kind+(label?' · '+label:'')+'</span></span>';
+      if (!active) return '<div class="month-row">'+content+'</div>';
+      return '<button type="button" class="month-row '+(light?'month-light':'month-day')+'" data-open-date="'+key+'">'+content+icon('right')+'</button>';
+    }
+    const weeks = C.month.map((week,i)=>{
+      const lessons = forecast.days.filter(day=>day.week===i+1).map(day=>row(day,false)+(day.light?row(day,true):'')).join('');
+      return '<section class="month-week"><h3>Неделя '+(i+1)+' · '+esc(week.focus)+'</h3>'+lessons+'</section>';
+    }).join('');
+    const confirm = missing.length ? '<details class="sources"><summary>Проверить движения ('+missing.length+') '+icon('down')+'</summary>'
+      +missing.map(id=>'<div class="option-row"><span>'+esc(byId.get(id).name)+'</span>'+previewButton(byId.get(id))+'<div class="plan-technique" hidden></div></div>').join('')+'</details>'
+      +'<label class="choice routine-confirm"><input type="checkbox" name="familiar" required><span>Мне знакомы эти движения, включая присед с двумя гирями по 12 кг. Добавить их в мой список.</span></label>' : '';
+    const form = '<form id="month-form">'+confirm+'<button type="submit" class="button">Начать программу '+icon('arrow')+'</button></form>';
+    return '<details class="month" '+(active?'open':'')+'><summary class="routine-head"><span><strong>'+title+'</strong><span class="routine-focus">'+status+'</span><span class="dose">'+dates+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
+      +'<div class="month-body"><p>Между занятиями есть дни отдыха. Пропуск основного занятия сдвигает расписание. Время тренировок уточняется по дневнику.</p>'
+      +(active?'':form)
+      +'<details class="sources"><summary>Как меняется нагрузка '+icon('down')+'</summary>'
+      +'<p>Записывай повторы, время и усилие. Если оба круга на первой неделе выполнены без отметок «Тяжело», на третьей добавим по одному повтору к лёгким упражнениям в пределах диапазона. После переноса прибавку пропустим.</p>'
+      +'<p>На лёгком занятии приставной шаг растёт с 30 до 45 и затем до 60 секунд за раунд, если в прошлый раз всё выполнено и шаг дался легко. После тяжёлой или неполной тренировки уменьшим нагрузку. Четвёртая неделя облегчённая.</p>'
+      +'<p>Расписание и правила прибавки адаптированы для дома. Из пособий взяты принципы планирования и самоконтроля.</p>'+references(C.monthRefs)+'</details>'
+      +weeks+'<p class="subtle">После программы вернётся '+(resume?'комплекс «'+esc(resume)+'»':'чередование тренировок А и Б')+'. Записи останутся в дневнике.</p>'
+      +(active?'<button class="text-btn" type="button" data-action="stop-month">Выйти из программы</button>':'')+'</div></details>';
   }
   function routinesPage() {
     const s=state || {start:localToday(),known:[],history:[]};
     const date=scheduledDate(s);
-    const selected=C.routines.find(r=>r.id===s.routine);
+    const active=currentMonth(s);
+    const selected=!active && C.routines.find(r=>r.id===s.routine);
     function routineCard(r) {
       const p=M.routinePlan(s,r.id,date);
       if (!p) return '';
@@ -214,11 +266,13 @@
       return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(r.name)+'</strong>'+focus
         + '<span class="dose">'+length(p.seconds)+' · '+format+(chosen?' · Выбран':'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
         + '<div class="routine-body">'+routineMethod(r)+'<h3 class="routine-subtitle">Порядок упражнений</h3>'+exerciseList(p)
-        + (chosen?'':'<form class="routine-form" data-routine="'+esc(r.id)+'">'+confirm+'<button class="button" type="submit">Выбрать комплекс '+icon('check')+'</button></form>')+'</div></details>';
+        + (chosen?'':'<form class="routine-form" data-routine="'+esc(r.id)+'">'+confirm+'<button class="button" type="submit">'+(active?'Выбрать вместо программы':'Выбрать комплекс')+' '+icon('check')+'</button></form>')+'</div></details>';
     }
     const group = (title, routines) => '<section class="routine-group"><h2>'+title+'</h2><div class="routine-list">'+routines.map(routineCard).join('')+'</div></section>';
-    return '<div class="page-head"><h1 class="view-title">Комплексы</h1><p class="subtle">Выбери занятие для силовых дней. Время включает разминку, отдых и смену упражнений.</p>'
+    return '<div class="page-head"><h1 class="view-title">Комплексы</h1><p class="subtle">Выбери программу на месяц или один комплекс для силовых дней.</p>'
+      +(!active && s.month?'<p class="subtle">Месяц завершён. Ты записал все восемь основных занятий.</p>':'')
       + (selected?'<p class="subtle">Ближайшее занятие с комплексом «'+esc(selected.name)+'» — '+pretty(date)+'.</p>':'')+'</div>'
+      + monthCard(s, active, date)
       + group('По пособиям о боксе и гирях', C.routines.filter(r=>r.refs))
       + group('Другие комплексы', C.routines.filter(r=>!r.refs))
       + (selected?'<button class="text-btn" type="button" data-action="auto">Вернуться к чередованию тренировок А и Б '+icon('right')+'</button>':'');
@@ -228,7 +282,7 @@
     const first = week[0].date, last = week[6].date, now=localToday();
     const range = dateFmt(first,{day:'numeric',month:first.slice(0,7)===last.slice(0,7)?undefined:'short'})+'–'+pretty(last);
     return '<section class="week-panel" aria-label="Расписание на неделю"><div class="section-line"><h2>Твоя неделя</h2><div class="week-controls"><button class="icon-button" type="button" aria-label="Предыдущая неделя" data-shift="-7" '+(first<=s.start?'disabled':'')+'>'+icon('left')+'</button><span>'+range+'</span><button class="icon-button" type="button" aria-label="Следующая неделя" data-shift="7">'+icon('right')+'</button></div></div><div class="week-grid">'+week.map(p=>{
-      const before=p.date<s.start,done=s.history.some(h=>h.date===p.date), missed=!before && p.date<now && !done && p.kind==='strength';
+      const before=p.date<s.start,done=s.history.some(h=>h.date===p.date), missed=p.missed || (!before && p.date<now && !done && p.kind==='strength');
       const label=before?'До старта':done?'Записано':missed?'Пропуск':kinds[p.kind];
       const short=before?'':done?'Готово':missed?'Пропуск':({strength:'Сила',light:'Легко',rest:'Отдых'})[p.kind];
       return '<button class="day" type="button" data-day="'+p.date+'" data-kind="'+(before?'before':p.kind)+'" aria-pressed="'+(p.date===activeDay)+'" aria-label="'+esc(pretty(p.date)+', '+label+(p.date===now?', сегодня':''))+'" '+(before?'disabled':'')+'><span class="dow">'+dateFmt(p.date,{weekday:'short'})+'</span><span class="day-num">'+Number(p.date.slice(-2))+'</span><span class="day-kind"><i class="day-dot"></i><span>'+label+'</span><span class="day-short">'+short+'</span></span></button>';
@@ -237,7 +291,7 @@
   function todayPage() {
     const s = state || example(), now = localToday(), p = M.plan(s,activeDay);
     const logged = s.history.find(h=>h.date===activeDay);
-    const title = p.routine ? p.title : {strength:'Силовая тренировка',light:'Лёгкие раунды',rest:'День отдыха'}[p.kind];
+    const title = p.routine || p.month ? p.title : {strength:'Силовая тренировка',light:'Лёгкие раунды',rest:'День отдыха'}[p.kind];
     const action = !state ? ['settings','Выбрать свои упражнения'] : logged ? ['history','Посмотреть запись'] : activeDay===now && p.kind!=='rest' ? ['record','Записать результат'] : ['today','К плану на сегодня'];
     const actionVisible = action[0]!=='today' || now!==activeDay;
     const canStart = activeDay===now && !logged && p.blocks.length>0;
@@ -253,20 +307,35 @@
     const focus = C.routines.find(r=>r.id===p.routine)?.focus;
     const desc = p.routine ? esc(focus || roundCount(p)+' без веса и силовые упражнения') : p.kind==='strength'?strengthDesc:p.kind==='light'?'Координация и передвижения без веса':'Время для восстановления';
     const meta = p.kind==='rest'?'Следующая силовая — '+pretty(p.nextStrength):'<span>'+icon('clock')+' '+p.minutes+' мин</span><span>'+icon('layers')+' '+p.blocks.length+' '+plural(p.blocks.length,'упражнение','упражнения','упражнений')+'</span>';
-    const workout = p.blocks.length?exerciseList(p)+'<p class="subtle transition-note">Время включает отдых. На переход между упражнениями отведено '+length(p.transition)+'.</p>':'<p class="status-box">Сегодня можно отдохнуть. Следующая силовая — '+pretty(p.nextStrength)+'.</p>';
-    return '<div class="dateline">'+icon('calendar')+cap(dateFmt(activeDay,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))+'</div><section class="hero"><img class="hero-photo" src="kettlebells.jpg" alt="" fetchpriority="high"><div class="hero-copy"><span class="eyebrow">'+(!state?'Пример занятия':logged?'Занятие записано':activeDay===now?'План на сегодня':'План на '+pretty(activeDay))+'</span><h1>'+esc(title)+'</h1><p class="hero-desc">'+desc+'</p><div class="hero-info">'+meta+'</div>'+buttons+'</div></section>'+weekPanel(s)+'<div class="content-grid"><section class="workout"><div class="section-line"><h2>'+(p.kind==='rest'?'Восстановление':'План занятия')+'</h2>'+(!logged?'<a class="text-btn" href="#routines">Выбрать комплекс '+icon('right')+'</a>':'')+'</div>'+workout+'</section>'+methodCard(p)+'</div>';
+    const note = p.month && p.blocks.length ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
+    const workout = p.blocks.length?note+exerciseList(p)+'<p class="subtle transition-note">Время включает отдых. На переход между упражнениями отведено '+length(p.transition)+'.</p>':'<p class="status-box">Сегодня можно отдохнуть. Следующая силовая — '+pretty(p.nextStrength)+'.</p>';
+    const month = currentMonth(s);
+    const number = p.month===s.month && p.number;
+    const progress = month ? '<a class="month-progress" href="#routines"><span>'+(number?'Неделя '+Math.ceil(number/2)+' · Занятие '+number+' из 8':'Программа на месяц · '+month.done+' из 8')+'</span><span>Расписание '+icon('right')+'</span></a>' : '';
+    return '<div class="dateline">'+icon('calendar')+cap(dateFmt(activeDay,{weekday:'long',day:'numeric',month:'long',year:'numeric'}))+'</div><section class="hero"><img class="hero-photo" src="kettlebells.jpg" alt="" fetchpriority="high"><div class="hero-copy"><span class="eyebrow">'+(!state?'Пример занятия':logged?'Занятие записано':activeDay===now?'План на сегодня':'План на '+pretty(activeDay))+'</span><h1>'+esc(title)+'</h1><p class="hero-desc">'+desc+'</p><div class="hero-info">'+meta+'</div>'+buttons+'</div></section>'+progress+weekPanel(s)+'<div class="content-grid"><section class="workout"><div class="section-line"><h2>'+(p.kind==='rest'?'Восстановление':'План занятия')+'</h2>'+(!logged && !month?'<a class="text-btn" href="#routines">Выбрать комплекс '+icon('right')+'</a>':'')+'</div>'+workout+'</section>'+methodCard(p)+'</div>';
   }
   function settingsPage() {
     const known = new Set(state?.known || ['march']);
     const routine = C.routines.find(r=>r.id===state?.routine);
     const groups = [['strength','Силовые упражнения'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
-    return '<div class="page-head"><h1 class="view-title">'+(state?'Настройки':'Твои упражнения')+'</h1><p class="subtle">Отметь знакомые движения: хотя бы одно для разминки, одно силовое и один спортивный раунд.</p>'+(routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(state?'Сохранить выбор':'Составить мой план')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. На старте в неделе две силовые тренировки.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
+    return '<div class="page-head"><h1 class="view-title">'+(state?'Настройки':'Твои упражнения')+'</h1><p class="subtle">Отметь знакомые движения: хотя бы одно для разминки, одно силовое и один спортивный раунд.</p>'+(currentMonth(state)?'<p class="subtle">Если убрать движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(state?'Сохранить выбор':'Составить мой план')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. На старте в неделе две силовые тренировки.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
   function resultDose(r,item) {
     if (!r.sets) return 'Пропущено';
     if (item.group!=='strength') return dose(item,r);
     const counts = r.perSet || Array(r.sets).fill(r.reps);
     return (counts.every(n=>n===counts[0])?r.sets+' × '+counts[0]:counts.join(' / '))+' повт.'+(item.side?' на сторону':'');
+  }
+  function nextMonthWorkout() {
+    const month = currentMonth(state);
+    if (!month) return '';
+    const now = localToday();
+    const date = month.days.flatMap(d=>[d.date,d.light]).find(d=>d && d>=now && !state.history.some(h=>h.date===d));
+    if (!date) return '<p class="plan-note">Все основные занятия записаны. <a href="#routines">Посмотреть программу</a></p>';
+    const next = M.plan(state,date);
+    return '<aside class="plan-note"><strong>Дальше · '+pretty(date)+'</strong>'
+      +'<p>'+esc(next.title)+' · '+length(next.seconds)+'</p><p>'+esc(next.why)+'</p>'
+      +'<button type="button" class="text-btn" data-open-date="'+date+'">Открыть план '+icon('right')+'</button></aside>';
   }
   function historyPage() {
     const history = (state?.history || []).slice().sort((a,b)=>b.date.localeCompare(a.date));
@@ -275,8 +344,8 @@
     const used = new Set(history.flatMap(h=>h.results.map(r=>r.id)));
     if (!used.has(historyFilter)) historyFilter='';
     const shown = history.filter(h=>!historyFilter || h.results.some(r=>r.id===historyFilter));
-    return head+'<div class="history-tools"><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div><div class="history-cards">'+shown.map(h=>'<article class="history-card" id="entry-'+h.date+'" tabindex="-1"><div class="section-line"><h2>'+cap(dateFmt(h.date,{weekday:'short',day:'numeric',month:'long',year:'numeric'}))+'</h2><span class="tag">'+kinds[h.kind]+'</span></div>'
-      +(h.plan?.routine?'<p class="subtle">'+esc(h.plan.title)+'</p>':'')
+    return head+nextMonthWorkout()+'<div class="history-tools"><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div><div class="history-cards">'+shown.map(h=>'<article class="history-card" id="entry-'+h.date+'" tabindex="-1"><div class="section-line"><h2>'+cap(dateFmt(h.date,{weekday:'short',day:'numeric',month:'long',year:'numeric'}))+'</h2><span class="tag">'+kinds[h.kind]+'</span></div>'
+      +(h.plan?.routine || h.plan?.month?'<p class="subtle">'+esc(h.plan.title)+(h.plan.number?' · Занятие '+h.plan.number+' из 8':'')+'</p>':'')
       +h.results.filter(r=>!historyFilter || r.id===historyFilter).map(r=>{const i=byId.get(r.id);return '<div class="history-row"><div><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></div><div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+efforts[r.effort]+'</span>':'')+'</div></div>';}).join('')+'<button class="text-btn" type="button" data-open-date="'+h.date+'">План этого занятия '+icon('right')+'</button></article>').join('')+'</div>';
   }
   function lastResult(id,date) {
@@ -420,7 +489,11 @@
       window.scrollTo(0,current); return;
     }
     const a=button.dataset.action;
-    if (a==='auto' && state) {
+    if (a==='stop-month' && state?.month) {
+      const {month,...next}=state;
+      if (save(next)) { go('routines'); show('Программа остановлена. Записи в дневнике сохранены.'); }
+    }
+    else if (a==='auto' && state) {
       const {routine,...next}=state;
       if (save(next)) { go('today'); show('В силовые дни снова чередуются тренировки А и Б.'); }
     }
@@ -449,12 +522,24 @@
   }
   document.addEventListener('submit',e=>{
     const form=e.target;
+    if (form.id==='month-form') {
+      e.preventDefault();
+      if (!form.reportValidity() || currentMonth(state)) return;
+      const s=state || {start:localToday(),known:[],history:[]};
+      const month=scheduledDate(s);
+      const known=[...new Set([...s.known,...M.monthIds()])];
+      if (save({...s,month,known})) {
+        activeDay=month;
+        location.hash='today';
+      }
+      return;
+    }
     if (form.matches('.routine-form')) {
       e.preventDefault();
       const routine=C.routines.find(r=>r.id===form.dataset.routine);
       if (!routine || !form.reportValidity()) return;
       const known=[...new Set([...(state?.known || []),...routine.slots.map(slot=>slot.id)])];
-      if (save({...state,start:state?.start || localToday(),known,routine:routine.id,history:state?.history || []})) {
+      if (save({...state,start:state?.start || localToday(),known,routine:routine.id,month:undefined,history:state?.history || []})) {
         go('today'); show('Комплекс «'+routine.name+'» в плане на '+pretty(scheduledDate(state))+'.');
       }
       return;
@@ -470,8 +555,10 @@
       const current=C.routines.find(r=>r.id===next.routine);
       const lost=current && !current.slots.every(slot=>known.includes(slot.id));
       if (lost) delete next.routine;
+      const stop=currentMonth(state) && M.monthIds().some(id=>!known.includes(id));
+      if (stop) delete next.month;
       if(save(next)) {
-        go('today'); show(lost?'Выбор сохранён. В силовые дни снова чередуются тренировки А и Б.':'План составлен по твоему выбору.');
+        go('today'); show(stop?'Одно из движений убрано. Программа остановлена, дневник сохранён.':lost && !next.month?'Выбор сохранён. В силовые дни снова чередуются тренировки А и Б.':'План составлен по твоему выбору.');
       }
       return;
     }
@@ -495,8 +582,11 @@
     }
     if(!results.some(r=>r.sets)) return formError('result-error','Запиши хотя бы один выполненный подход.',form.querySelector('[name="sets"]'));
     if(p.kind==='strength' && !results.some(r=>r.sets && byId.get(r.id).group==='strength')) return formError('result-error','Чтобы отметить силовую тренировку, запиши хотя бы один силовой подход.',form.querySelector('.result-row[data-id="'+p.blocks.find(b=>byId.get(b.id).group==='strength').id+'"] [name="sets"]'));
-    if(save({...state,history:[...state.history,{date:activeDay,kind:p.kind,plan:p,results}]})){
-      historyFilter='';go('history'); show('Результат сохранён. Следующий план его учтёт.');
+    const updated={...state,history:[...state.history,{date:activeDay,kind:p.kind,plan:p,results}]};
+    // Another tab can start the month while a previous workout is still running.
+    if (p.month!==state.month && p.date<=state.month && state.month<p.nextStrength) updated.month=p.nextStrength;
+    if(save(updated)){
+      historyFilter='';go('history'); show(p.month?'Результат сохранён.':'Результат сохранён. Следующий план его учтёт.');
     }
   });
   window.addEventListener('hashchange',()=>{recording=false;render(true);});
