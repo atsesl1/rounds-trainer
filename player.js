@@ -23,8 +23,8 @@
       + '<p class="player-plan"></p>'
       + '<div class="player-stage" role="status" aria-atomic="true"><p class="player-phase"></p>'
       + '<h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p></div>'
-      + '<div class="player-time" role="timer" aria-label="Оставшееся время"></div>'
-      + '<div class="player-next"><span>Далее</span><strong></strong></div>'
+      + '<div class="player-technique"></div><div class="player-timing"><div class="player-time" role="timer" aria-label="Оставшееся время"></div>'
+      + '<div class="player-next"><span>Далее</span><strong></strong></div></div>'
       + '<div class="player-controls"><p class="player-playback" role="status" hidden></p><div class="player-voice-options"><label class="player-voice-label"><input type="checkbox" class="player-voice">Голосовые подсказки</label>'
       + '<div class="player-voice-notice" hidden><p role="status"></p><button type="button" class="text-btn player-retry">Повторить подсказку</button></div></div>'
       + '<button type="button" class="button player-primary" autofocus>Пауза</button>'
@@ -40,6 +40,8 @@
     const voiceToggle = element('voice'), notice = element('voice-notice'), retry = element('retry');
     let index = 0, mode = 'idle', timeout, pausedAt = 0, startedAt, speechOnReturn = false;
     let lastCount = '', currentSide = '';
+    const technique = element('technique');
+    let demo = null, demoId = '', demoPending = false;
     const voice = RoundsVoice.create(voiceStatus);
     let media = globalThis.RoundsPlayback?.available ? RoundsPlayback.open(plan, dialog, mediaChanged, () => tick()) : null;
     voiceToggle.checked = (media || voice.supported) && voiceEnabled;
@@ -99,6 +101,21 @@
       return (group === 'sport' ? 'Раунд ' : 'Подход ') + phase.set + ' из ' + phase.sets;
     }
 
+    function showTechnique(item) {
+      if (item.id !== demoId) {
+        const hadFocus = technique.contains(document.activeElement);
+        demo?.close();
+        demo = RoundsTechnique.create(technique, item);
+        demoId = item.id;
+        demoPending = true;
+        if (hadFocus) technique.querySelector('button').focus({preventScroll:true});
+      }
+      if (mode === 'running' && !document.hidden && demoPending) {
+        demoPending = false;
+        demo.play(true);
+      }
+    }
+
     function stage() {
       const phase = phases[index], item = items.get(phase.id), block = blocks.get(phase.id);
       dialog.dataset.stage = mode === 'paused' ? 'paused' : phase.kind;
@@ -114,6 +131,7 @@
         upcoming += ' · ' + clock(after.seconds);
       }
       next.querySelector('strong').textContent = upcoming;
+      showTechnique(item);
     }
 
     function controls() {
@@ -135,6 +153,7 @@
       if (mode === 'closed' || mode === 'finished') return;
       clearTimeout(timeout);
       if (state === 'ended') { finish(); return; }
+      if (state === 'paused') demo?.pause();
       mode = state;
       stage();
       controls();
@@ -143,6 +162,9 @@
 
     function finish() {
       mode = 'finished';
+      demo?.close();
+      demo = null;
+      technique.hidden = true;
       dialog.dataset.stage = 'finished';
       phaseText.textContent = '';
       exercise.textContent = 'Тренировка завершена';
@@ -181,6 +203,9 @@
       const seconds = Math.ceil(remaining / 1000);
       timer.textContent = clock(seconds);
       const side = RoundsModel.sideInstruction(phase, item, seconds, false);
+      // Rest previews the leading foot of the next set; the recorded cycle starts on the right.
+      const demoSet = phase.kind === 'rest' ? phase.set + 1 : phase.set;
+      technique.classList.toggle('is-left-side', side === item.sideCues?.second || (item.id === 'line-step' && demoSet % 2 === 0));
       const sideChanged = side !== currentSide;
       if (sideChanged) {
         currentSide = side;
@@ -205,6 +230,7 @@
       pausedAt = Date.now() - startedAt;
       clearTimeout(timeout);
       mode = 'paused';
+      demo?.pause();
       voice.stop();
       onActive?.(false);
       stage();
@@ -212,10 +238,11 @@
     }
 
     function visibility() {
-      if (document.hidden) return;
-      if (media) { media.sync(); tick(); return; }
-      if (mode === 'running') tick(speechOnReturn);
+      if (document.hidden) { demo?.pause(); return; }
+      if (media) { media.sync(); tick(); }
+      else if (mode === 'running') tick(speechOnReturn);
       else if (mode === 'finished' && speechOnReturn) announce(null);
+      if (mode === 'running') showTechnique(items.get(phases[index].id));
     }
     function leavePage() {
       if (media) return;
@@ -229,6 +256,7 @@
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pageshow', visibility);
       window.removeEventListener('pagehide', leavePage);
+      demo?.close();
       media?.close();
       voice.close();
       onActive?.(false);

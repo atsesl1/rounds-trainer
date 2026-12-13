@@ -103,12 +103,46 @@
     if (item.group==='sport') return b.sets+' '+plural(b.sets,'раунд','раунда','раундов')+' по '+time;
     return b.sets===1 ? time : b.sets+' × '+time;
   }
+  let planDemo = null;
+  function previewButton(item) {
+    return '<button type="button" class="demo-trigger" data-demo="'+esc(item.id)+'" aria-expanded="false" aria-label="Показать технику · '+esc(item.name)+'">'
+      + '<img src="./technique/'+esc(item.id)+'.jpg" alt="" width="72" height="48" loading="lazy">'+icon('play','demo-play')+icon('down','demo-collapse')+'</button>';
+  }
+  function closePlanDemo() {
+    if (!planDemo) return;
+    const {button, host, clip} = planDemo;
+    clip.close();
+    host.hidden = true;
+    button.setAttribute('aria-expanded','false');
+    button.setAttribute('aria-label','Показать технику · '+byId.get(button.dataset.demo).name);
+    planDemo = null;
+  }
+  function togglePlanDemo(button) {
+    const closing = planDemo?.button === button;
+    closePlanDemo();
+    if (closing) return;
+    const card = button.closest('.exercise-card, .option-row');
+    const details = card.querySelector('details.block');
+    if (details) details.open = false;
+    const item = byId.get(button.dataset.demo), host = card.querySelector('.plan-technique');
+    const clip = RoundsTechnique.create(host, item);
+    host.hidden = false;
+    planDemo = {button, host, clip};
+    button.setAttribute('aria-expanded','true');
+    button.setAttribute('aria-label','Скрыть технику · '+item.name);
+    clip.play();
+    // Reveal the expanded clip above the fixed phone navigation, even from the last visible row.
+    const nav = document.querySelector('.mobile-nav').getBoundingClientRect();
+    const bottom = (nav.height ? nav.top : innerHeight) - 8;
+    const overflow = host.getBoundingClientRect().bottom - bottom;
+    if (overflow > 0) window.scrollBy(0, Math.min(overflow, Math.max(0, card.getBoundingClientRect().top - 8)));
+  }
   function blockHtml(b,index,date) {
     const item = byId.get(b.id);
     if (!item) return '';
     const prev = state && lastResult(item.id,date);
     const previous = prev ? '<p><strong>В прошлый раз, '+pretty(prev.date)+'.</strong> '+esc(resultDose(prev.result,item))+' · '+efforts[prev.result.effort]+'.</p>' : '';
-    return '<details class="block"><summary class="block-row"><span class="index">'+String(index+1).padStart(2,'0')+'</span><span class="block-main"><span class="small-label">'+labels[item.group]+'</span><span class="block-title">'+esc(item.name)+'</span><span class="dose">'+esc(dose(item,b))+' · '+esc(item.load)+'</span></span><span class="chev">'+icon('down')+'</span></summary><div class="block-body"><p>'+esc(item.tip)+'</p><p><strong>Зачем в плане.</strong> '+esc(item.why)+'</p>'+previous+(b.reason?'<p>'+esc(b.reason)+'</p>':'')+(b.limit&&typeof b.limit==='string'?'<p>'+esc(b.limit)+'</p>':'')+(b.rest&&b.sets>1?'<p>Отдых между '+(item.group==='sport'?'раундами':'подходами')+' — '+length(b.rest)+'.</p>':'')+'<a class="button secondary" href="'+esc(item.demo)+'" target="_blank" rel="noopener noreferrer">'+icon('play')+'Показать движение<span class="sr-only"> в новой вкладке</span></a></div></details>';
+    return '<div class="exercise-card">'+previewButton(item)+'<details class="block"><summary class="block-row"><span class="block-main"><span class="small-label">'+String(index+1).padStart(2,'0')+' · '+labels[item.group]+'</span><span class="block-title">'+esc(item.name)+'</span><span class="dose">'+esc(dose(item,b))+' · '+esc(item.load)+'</span></span><span class="chev">'+icon('down')+'</span></summary><div class="block-body"><p>'+esc(item.tip)+'</p><p><strong>Зачем в плане.</strong> '+esc(item.why)+'</p>'+previous+(b.reason?'<p>'+esc(b.reason)+'</p>':'')+(b.limit&&typeof b.limit==='string'?'<p>'+esc(b.limit)+'</p>':'')+(b.rest&&b.sets>1?'<p>Отдых между '+(item.group==='sport'?'раундами':'подходами')+' — '+length(b.rest)+'.</p>':'')+'<a href="'+esc(item.demo)+'" target="_blank" rel="noopener noreferrer">Источник с демонстрацией<span class="sr-only"> в новой вкладке</span></a></div></details><div class="plan-technique" hidden></div></div>';
   }
   function methodCard(p) {
     const routine=C.routines.find(r=>r.id===p.routine);
@@ -176,7 +210,7 @@
     const known = new Set(state?.known || ['march']);
     const routine = C.routines.find(r=>r.id===state?.routine);
     const groups = [['strength','Силовые упражнения'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
-    return '<div class="page-head"><h1 class="view-title">'+(state?'Настройки':'Твои упражнения')+'</h1><p class="subtle">Отметь знакомые движения: хотя бы одно для разминки, одно силовое и один спортивный раунд.</p>'+(routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label><a class="demo-icon" href="'+esc(i.demo)+'" target="_blank" rel="noopener noreferrer" aria-label="Показать движение: '+esc(i.name)+'">'+icon('play')+'</a></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(state?'Сохранить выбор':'Составить мой план')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. На старте в неделе две силовые тренировки.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
+    return '<div class="page-head"><h1 class="view-title">'+(state?'Настройки':'Твои упражнения')+'</h1><p class="subtle">Отметь знакомые движения: хотя бы одно для разминки, одно силовое и один спортивный раунд.</p>'+(routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(state?'Сохранить выбор':'Составить мой план')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. На старте в неделе две силовые тренировки.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
   function resultDose(r,item) {
     if (!r.sets) return 'Пропущено';
@@ -210,6 +244,7 @@
   }
 
   function startWorkout() {
+    closePlanDemo();
     const plan = M.plan(state || example(), activeDay);
     if (!plan.blocks.length || state?.history.some(h=>h.date===plan.date)) return;
     let audio, screenLock, running = false, released = false, lockRequest = 0;
@@ -290,6 +325,7 @@
     for (const n of document.querySelectorAll('.primary-nav,.mobile-nav')) n.innerHTML=html;
   }
   function render(focus=false) {
+    closePlanDemo();
     view=route(); nav();
     if (recording && (!state || activeDay!==recording.date || state.history.some(h=>h.date===activeDay))) recording=false;
     const warning=storageIssue?'<p role="alert" class="status-box">'+esc(storageIssue)+'</p>':'';
@@ -310,7 +346,9 @@
   document.addEventListener('click', e=>{
     if(e.target.closest('.brand')) { e.preventDefault();go('today');return; }
     const button=e.target.closest('button');
+    if (planDemo && e.target.closest('summary')) closePlanDemo();
     if (!button || button.disabled) return;
+    if (button.dataset.demo) { togglePlanDemo(button); return; }
     if(button.dataset.view) { go(button.dataset.view); return; }
     if(button.dataset.openDate) { activeDay=button.dataset.openDate; recording=false; location.hash='today'; return; }
     if(button.dataset.day || button.dataset.shift) {
