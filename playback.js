@@ -42,6 +42,11 @@
       try { session?.setActionHandler(name, handler); } catch { /* Optional OS control. */ }
     }
 
+    function seek(seconds) {
+      if (!Number.isFinite(seconds) || !Number.isFinite(audio.duration)) return;
+      audio.currentTime = Math.max(0, Math.min(audio.duration, seconds));
+    }
+
     function useSession() {
       if (hasSession) return;
       hasSession = true;
@@ -59,11 +64,7 @@
       } catch { /* Playback is independent of the Lock Screen artwork. */ }
       action('play', play);
       action('pause', () => audio.pause());
-      action('seekto', details => {
-        if (Number.isFinite(audio.duration) && Number.isFinite(details.seekTime)) {
-          audio.currentTime = Math.max(0, Math.min(audio.duration, details.seekTime));
-        }
-      });
+      action('seekto', details => seek(details.seekTime));
     }
 
     async function play() {
@@ -154,7 +155,7 @@
         } catch { /* The OS may already have released this session. */ }
       }
     }
-    return {load, play, pause: () => audio.pause(), position, sync, close};
+    return {load, play, pause: () => audio.pause(), seek, position, sync, close};
   }
 
   globalThis.RoundsPlayback = {

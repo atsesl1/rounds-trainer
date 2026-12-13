@@ -25,7 +25,7 @@
       if (closed) return;
       description.classList.remove('sr-only');
       description.textContent = 'Не удалось открыть ролик. ' + item.tip;
-      label('Загрузить снова', 'Повторить');
+      label('Повторить загрузку', 'Повторить');
     }
 
     function play(automatic = false) {
@@ -35,7 +35,7 @@
       label('Загрузка…');
       video.play().catch(error => {
         if (closed || error.name === 'AbortError') return;
-        if (error.name === 'NotAllowedError') label('Показать технику', 'Смотреть');
+        if (error.name === 'NotAllowedError') label('Смотреть технику', 'Смотреть');
         else failed();
       });
     }
@@ -49,7 +49,7 @@
     video.onended = () => label('Повторить показ', 'Повторить');
     video.onerror = failed;
     button.onclick = () => { if (video.paused || video.ended) play(); else video.pause(); };
-    label('Показать технику', 'Смотреть');
+    label('Смотреть технику', 'Смотреть');
 
     function close() {
       closed = true;
