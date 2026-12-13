@@ -248,6 +248,20 @@
     return spokenCount(n, 'секунда', 'секунды', 'секунд');
   }
 
+  function sideInstruction(phase, item, seconds = phase?.seconds, cueChange = true) {
+    if (phase?.kind !== 'work' || !item?.sideCues) return '';
+    const {first, second, change} = item.sideCues;
+    if (seconds > phase.seconds / 2) return first;
+    return cueChange ? change + ' ' + second : second;
+  }
+
+  const countWords = ['', 'Один', 'Два', 'Три', 'Четыре', 'Пять'];
+  function roundCountdown(phase, next, seconds, itemsById) {
+    if (seconds < 1 || seconds > 5) return '';
+    const isRound = p => p?.kind === 'work' && itemsById.get(p.id)?.group === 'sport';
+    return isRound(phase) || isRound(next) ? countWords[seconds] : '';
+  }
+
   function phaseAnnouncement(phase, item, block, seconds = phase?.seconds) {
     if (!phase) return 'Тренировка завершена.';
     if (phase.kind === 'rest') return 'Отдых. ' + spokenTime(seconds) + '.';
@@ -261,8 +275,9 @@
     const stage = item.group === 'warmup' ? 'Разминка'
       : (item.group === 'sport' ? 'Раунд ' : 'Подход ') + phase.set + ' из ' + phase.sets;
     const target = block.reps > 0 && seconds < phase.seconds ? 'Цель подхода — ' + dose : dose;
-    return stage + '. ' + item.name + '. ' + target + '.';
+    const instruction = sideInstruction(phase, item, seconds, false) || item.roundCues?.[(phase.set - 1) % item.roundCues.length];
+    return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, phaseAnnouncement};
+  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, week, workoutPhases, phaseAnnouncement, sideInstruction, roundCountdown};
 })();

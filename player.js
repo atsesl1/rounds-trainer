@@ -14,13 +14,15 @@
     if (!phases.length || document.querySelector('.workout-player[open]')) return;
     const items = new Map(RoundsCatalog.items.map(item => [item.id, item]));
     const blocks = new Map(plan.blocks.map(block => [block.id, block]));
+    // Older plans can start with a round, with no preceding warm-up or transition.
+    if (items.get(phases[0].id).group === 'sport') phases.unshift({...phases[0], kind:'ready', seconds:5});
     const dialog = document.createElement('dialog');
     dialog.className = 'workout-player';
     dialog.setAttribute('aria-label', 'Таймер тренировки');
     dialog.innerHTML = '<div class="player-screen">'
       + '<p class="player-plan"></p>'
       + '<div class="player-stage" role="status" aria-atomic="true"><p class="player-phase"></p>'
-      + '<h2 class="player-exercise"></h2><p class="player-dose"></p></div>'
+      + '<h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p></div>'
       + '<div class="player-time" role="timer" aria-label="Оставшееся время"></div>'
       + '<div class="player-next"><span>Далее</span><strong></strong></div>'
       + '<div class="player-controls"><div class="player-voice-options"><label class="player-voice-label"><input type="checkbox" class="player-voice">Голосовые подсказки</label>'
@@ -30,10 +32,12 @@
       + '<button type="button" class="text-btn player-sound" hidden>Включить звук</button></div></div>';
     const element = name => dialog.querySelector('.player-' + name);
     const phaseText = element('phase'), exercise = element('exercise'), dose = element('dose');
+    const sideText = element('side');
     const timer = element('time'), next = element('next'), primary = element('primary');
     const leave = element('leave'), sound = element('sound');
     const voiceToggle = element('voice'), notice = element('voice-notice'), retry = element('retry');
     let index = 0, mode = 'running', timeout, remaining, speechOnReturn = false;
+    let lastCount = '', currentSide = '';
     const voice = RoundsVoice.create(voiceStatus);
     voiceToggle.checked = voice.supported && voiceEnabled;
     voiceToggle.disabled = !voice.supported;
@@ -57,13 +61,18 @@
       notice.hidden = !message;
     }
 
-    function announce(phase, seconds) {
+    function say(text, expiresAt) {
       if (!voiceToggle.checked) return;
       speechOnReturn = document.hidden;
-      voice.speak(RoundsModel.phaseAnnouncement(phase, items.get(phase?.id), blocks.get(phase?.id), seconds));
+      voice.speak(text, expiresAt);
+    }
+
+    function announce(phase, seconds) {
+      say(RoundsModel.phaseAnnouncement(phase, items.get(phase?.id), blocks.get(phase?.id), seconds));
     }
 
     function repeatCue() {
+      lastCount = '';
       if (mode === 'running') tick(true);
       else if (mode === 'paused') voice.speak('Тренировка на паузе.');
     }
@@ -76,6 +85,7 @@
     retry.onclick = repeatCue;
 
     function label(phase) {
+      if (phase.kind === 'ready') return 'До начала раунда';
       if (phase.kind === 'rest') return 'Отдых';
       if (phase.kind === 'transition') return 'Смена упражнения';
       const group = items.get(phase.id).group;
@@ -108,6 +118,7 @@
       phaseText.textContent = '';
       exercise.textContent = 'Тренировка завершена';
       dose.textContent = '';
+      sideText.textContent = '';
       timer.textContent = '0:00';
       next.hidden = sound.hidden = true;
       element('voice-options').hidden = true;
@@ -136,10 +147,23 @@
         stage();
         soundStatus(onPhase?.(phases[index]));
       }
+      const phase = phases[index], item = items.get(phase.id);
       remaining = deadline - now;
       const seconds = Math.ceil(remaining / 1000);
       timer.textContent = clock(seconds);
-      if (index !== previous || repeatSpeech) announce(phases[index], seconds);
+      const side = RoundsModel.sideInstruction(phase, item, seconds, false);
+      const sideChanged = side !== currentSide;
+      if (sideChanged) {
+        currentSide = side;
+        sideText.textContent = side;
+      }
+
+      const count = RoundsModel.roundCountdown(phase, phases[index + 1], seconds, items);
+      if (count) {
+        if (count !== lastCount || index !== previous) say(count, deadline - (seconds - 1) * 1000);
+      } else if (index !== previous || repeatSpeech) announce(phase, seconds);
+      else if (sideChanged && side) say(RoundsModel.sideInstruction(phase, item, seconds));
+      lastCount = count;
       timeout = setTimeout(tick, remaining % 1000 || 1000);
     }
 
