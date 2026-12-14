@@ -23,11 +23,12 @@
     dialog.setAttribute('aria-label', 'Таймер тренировки');
     dialog.innerHTML = `<div class="player-screen">
       <div class="player-readout">
-        <div class="player-heading"><strong class="player-phase" role="status"></strong><span class="player-count"></span></div>
+        <div class="player-heading"><strong class="player-phase"></strong><span class="player-count"></span></div>
+        <div class="player-command" role="status"></div>
         <div class="player-time" role="timer" aria-label="Оставшееся время"></div>
         <div class="player-meter" aria-hidden="true"><div class="player-fill"></div></div>
         <div class="player-stage" role="status" aria-atomic="true">
-          <h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p>
+          <p class="player-lead"></p><h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p>
         </div>
       </div>
       <div class="player-technique"></div>
@@ -57,6 +58,7 @@
     </div>`;
     const element = name => dialog.querySelector('.player-' + name);
     const phaseText = element('phase'), exercise = element('exercise'), dose = element('dose');
+    const command = element('command'), lead = element('lead');
     const sideText = element('side');
     const timer = element('time'), next = element('next'), primary = element('primary');
     const action = primary.querySelector('span');
@@ -70,6 +72,11 @@
     let demo = null, demoId = '', demoPending = false;
     const voice = RoundsVoice.create(voiceStatus);
     let media = globalThis.RoundsPlayback?.available ? RoundsPlayback.open(plan, dialog, mediaChanged, () => tick()) : null;
+    let wakeStatus = 'off';
+    const screen = globalThis.RoundsPlayback?.screenLock?.(status => {
+      wakeStatus = status;
+      playbackStatus();
+    });
     voiceToggle.checked = (media || voice.supported) && voiceEnabled;
     voiceToggle.disabled = !media && !voice.supported;
     retry.hidden = !voice.supported;
@@ -130,6 +137,7 @@
     }
 
     function showTechnique(item) {
+      if (technique.hidden) return;
       if (item.id !== demoId) {
         const hadFocus = technique.contains(document.activeElement);
         demo?.close();
@@ -151,21 +159,44 @@
 
     function stage() {
       const phase = phases[index], item = items.get(phase.id), block = blocks.get(phase.id);
-      dialog.dataset.stage = mode === 'paused' ? 'paused' : phase.kind;
-      dialog.dataset.mode = mode;
-      phaseText.textContent = (mode === 'paused' ? 'Пауза · ' : '') + label(phase);
-      element('count').textContent = 'Этап ' + (index + 1) + ' из ' + phases.length;
       const active = mode === 'running' || mode === 'paused';
+      const working = mode === 'running' && phase.kind === 'work';
+      dialog.dataset.stage = mode === 'running' ? phase.kind : mode;
+      dialog.dataset.mode = mode;
+      command.textContent = working ? 'Работа' : mode === 'paused' ? 'Пауза'
+        : mode === 'error' ? 'Стоп' : mode === 'running' && phase.kind === 'rest' ? 'Отдых' : 'Готовься';
+      phaseText.textContent = phase.kind === 'rest' && mode==='running' ? 'До следующего старта' : label(phase);
+      element('count').textContent = 'Этап ' + (index + 1) + ' из ' + phases.length;
+      if (theme) theme.content = getComputedStyle(dialog).backgroundColor;
       prev.disabled = !active || index === 0;
       forward.disabled = !active || index === phases.length - 1;
+      const after = phases[index + 1];
+      lead.textContent = working || mode==='paused' ? '' : 'После сигнала';
       exercise.textContent = item.name;
       const reps = block.reps ? block.reps + ' повт.' + (item.side ? ' на сторону' : '') + ' · ' : '';
-      dose.textContent = phase.kind === 'rest' ? '' : reps + item.load;
-      const after = phases[index + 1];
+      const upcoming = !working && after?.kind==='work' && phase.kind!=='work' ? label(after)+' · ' : '';
+      dose.textContent = upcoming + reps + item.load;
+      next.hidden = !working;
       next.querySelector('strong').textContent = !after ? 'Завершение тренировки'
         : after.id !== phase.id ? items.get(after.id).name : label(after);
       next.lastElementChild.textContent = after ? (after.kind === 'transition' ? 'Переход ' : '') + clock(after.seconds) : '';
-      showTechnique(item);
+      if (!working && technique.contains(document.activeElement)) primary.focus({preventScroll:true});
+      technique.hidden = !working;
+      if (working) showTechnique(item);
+      else if (phase.kind!=='work') {
+        demo?.close();
+        demo = null;
+        demoId = '';
+      } else pauseTechnique();
+    }
+
+    function playbackStatus() {
+      const notes = {ready:'Дорожка готова. Нажми, чтобы включить звук.',
+        error:'Не удалось запустить фоновое аудио. Можно повторить запуск или продолжить с открытым экраном.'};
+      const note = mode==='running' ? (wakeStatus==='active' ? 'Экран останется включённым' :
+        wakeStatus==='unavailable' ? 'Экран может погаснуть' : '') : notes[mode];
+      playbackNote.hidden = !note;
+      playbackNote.textContent = note || '';
     }
 
     function controls() {
@@ -176,11 +207,8 @@
       leave.hidden = mode === 'running';
       foreground.hidden = mode !== 'error';
       voiceToggle.disabled = primary.disabled || mode === 'error' || (!media && !voice.supported);
-      const notes = {running:'Экран можно заблокировать.', ready:'Дорожка готова. Нажми, чтобы включить звук.',
-        error:'Не удалось запустить фоновое аудио. Можно повторить запуск или продолжить с открытым экраном.'};
-      const note = media ? notes[mode] : '';
-      playbackNote.hidden = !note;
-      playbackNote.textContent = note || '';
+      screen?.setActive(mode === 'running');
+      playbackStatus();
     }
 
     function mediaChanged(state) {
@@ -196,11 +224,14 @@
 
     function finish() {
       mode = 'finished';
+      screen?.setActive(false);
       demo?.close();
       demo = null;
       technique.hidden = true;
       dialog.dataset.stage = 'finished';
       dialog.dataset.mode = mode;
+      command.textContent = lead.textContent = '';
+      if (theme) theme.content = getComputedStyle(dialog).backgroundColor;
       phaseText.textContent = '';
       element('count').textContent = '';
       exercise.textContent = 'Тренировка завершена';
@@ -236,8 +267,6 @@
       }
       index = nextIndex;
       if (index !== previous) {
-        // The preview may have ended during the transition. Replay it as work begins.
-        if (phases[index].kind === 'work' && technique.querySelector('video')?.ended) demoPending = true;
         stage();
         if (!media && mode === 'running') soundStatus(onPhase?.(phases[index]));
       }
@@ -248,9 +277,7 @@
       fill.style.transform = 'scaleX(' + seconds / phase.seconds + ')';
       const pace = RoundsModel.paceInstruction(phase, seconds);
       const side = pace || RoundsModel.sideInstruction(phase, item, seconds, false);
-      // Rest previews the leading foot of the next set; the recorded cycle starts on the right.
-      const demoSet = phase.kind === 'rest' ? phase.set + 1 : phase.set;
-      technique.classList.toggle('is-left-side', side === item.sideCues?.second || (item.id === 'line-step' && demoSet % 2 === 0));
+      technique.classList.toggle('is-left-side', side === item.sideCues?.second || (item.id === 'line-step' && phase.set % 2 === 0));
       const sideChanged = side !== currentSide;
       if (sideChanged) {
         currentSide = side;
@@ -309,6 +336,7 @@
     function close(record) {
       if (mode === 'closed') return;
       mode = 'closed';
+      screen?.close();
       clearTimeout(timeout);
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pageshow', visibility);

@@ -382,6 +382,18 @@
     return buildRoutine(routineId, date, byId, past, {...schedule,reduced:wantsLighter(past)});
   }
 
+  function recoverySports(state, date, asOf, past, sports) {
+    const options = sports.filter(item => item.id !== 'shadow-rope');
+    const previous = past.at(-1), yesterday = addDays(date, -1);
+    // At most two recovery days follow a main workout. For previews use the
+    // same preceding plan that will be saved, including any named routine.
+    const blocks = previous?.date === yesterday ? previous.plan?.blocks || previous.results
+      : date > asOf ? plan(state, yesterday, asOf).blocks : [];
+    const fresh = options.filter(item => !blocks?.some(b => b.id === item.id));
+    const choices = fresh.length ? fresh : options.filter(item => item.id !== 'boxer-step');
+    return choices.length === 1 && choices[0].id === 'boxer-step' ? [] : choices;
+  }
+
   function plan(state, date = todayKey(), asOf = todayKey()) {
     const saved = state.history?.find(entry => entry.date === date);
     if (saved?.plan) return saved.plan;
@@ -416,26 +428,44 @@
     const strengths = active.filter(item => item.group === 'strength');
     const modifiers = new Set(strengths.map(item => item.harder));
     const bases = strengths.filter(item => !modifiers.has(item.id));
-    const currentKind = kind === 'strength' && !bases.length ? 'light' : kind;
+    let currentKind = kind === 'strength' && !bases.length ? 'light' : kind;
+    const recovery = currentKind === 'light' ? recoverySports(state, date, bases.length ? asOf : date, past, sports) : [];
+    if (currentKind === 'light' && !recovery.length) currentKind = 'rest';
     const timed = item => timedBlock(lighter ? {...item,sets:1} : item);
     if (currentKind !== 'rest' && warmup) include(timed(warmup));
     if (currentKind === 'strength') {
       for (const item of strengthDay(bases, done)) include(strengthBlock(item, known, byId, past, lighter ? schedule : null));
       if (sports.length) include(timed(sports[done % sports.length]));
     } else if (currentKind === 'light') {
-      for (let i = 0; i < Math.min(2, sports.length); i++) {
-        include(timedBlock(sports[(Math.max(0, done - 1) + i) % sports.length]));
+      for (let i = 0; i < Math.min(2, recovery.length); i++) {
+        include(timedBlock(recovery[(Math.max(0, done - 1) + i) % recovery.length]));
       }
     }
-    const titles = {strength: 'Силовая тренировка', light: 'Лёгкое движение', rest: 'День отдыха'};
+    // Expand only a normal auto workout, after fitting all exercises including the final round.
+    const lastMain = past.findLast(h=>h.kind==='strength');
+    let extraSet;
+    if (state.extraSet === true && currentKind==='strength' && !lighter &&
+        !lastMain?.plan?.reduced && !difficult(lastMain) && !difficult(past.at(-1))) {
+      extraSet = blocks.find(b=>b.reps && b.sets===2 && seconds+b.work+b.rest<=limitSeconds &&
+        bases.some(item=>item.id===b.id && item.sets===2));
+      if (extraSet) {
+        extraSet.sets++;
+        extraSet.seconds += extraSet.work + extraSet.rest;
+        seconds += extraSet.work + extraSet.rest;
+        extraSet.reason = 'В автоплане включён дополнительный подход. Число повторов подбирается по дневнику.';
+      }
+    }
+    const titles = {strength: 'Силовая тренировка', light: 'Восстановление', rest: 'День отдыха'};
     let why;
-    if (currentKind !== kind) why = 'Выбери знакомое силовое упражнение в настройках, чтобы добавить его в план.';
+    if (kind === 'light' && currentKind === 'rest') why = 'Сегодня можно отдохнуть. Для восстановления без прыжков выбери другие знакомые движения в настройках.';
+    else if (currentKind !== kind) why = 'Выбери знакомое силовое упражнение в настройках, чтобы добавить его в план.';
     else if (date < state.start) why = 'Недельный план начнётся в выбранный день.';
     else if (kind === 'strength') why = moved ? 'Предыдущая силовая осталась без записи. Она перенесена на этот день.'
       : 'Силовой день. Знакомые упражнения повторяются, чтобы сравнить результаты при одном и том же весе.';
-    else if (kind === 'light') why = 'Между силовыми занятиями — спокойное движение без отягощений.';
+    else if (kind === 'light') why = 'Спокойное движение без отягощений между основными занятиями. Восстановление можно пропустить, расписание не изменится.';
     else why = 'В плане свободный день для восстановления.';
     if (lighter && currentKind === 'strength') why = lighterNote;
+    if (extraSet) why += ' Добавлен третий подход в упражнении «'+byId.get(extraSet.id).name+'».';
     return {date, kind: currentKind, title: titles[currentKind], why, reduced:lighter, nextStrength: next,
       minutes: Math.ceil(seconds / 60), seconds, transition, blocks};
   }

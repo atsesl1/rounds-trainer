@@ -103,6 +103,10 @@ main:focus { outline: none }
 .block-row[aria-expanded="true"] .row-play { color: white; background: #075849 }
 .transition-note { display: flex; align-items: flex-start; gap: 10px; margin: 16px 0 6px }
 .transition-note .icon { color: var(--accent) }
+.recovery-note { margin-top: 10px }
+.workout .auto-volume { align-items: flex-start; margin-block: 8px; border-bottom: 0 }
+.auto-volume input { margin-top: 2px }
+.auto-volume .dose { margin-top: 3px }
 .start-bar { margin: 22px 0 8px }
 .start-bar .button { width: 100% }
 .method-card { display: flow-root; margin-top: 28px; padding: 22px 0 12px; border-top: 1px solid var(--line) }
@@ -331,8 +335,15 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 }
 .player-phase, .player-next strong { color: var(--gong-text); font-size: 1rem; line-height: 1.22 }
 .player-count { flex-shrink: 0; font-variant-numeric: tabular-nums }
+.player-command {
+  margin-top: 10px; text-align: center; text-transform: uppercase;
+  font: 800 min(12vw,6.6dvh,4rem)/1.04 var(--gong-display);
+  letter-spacing: -.015em;
+}
+.player-command:empty, .player-lead:empty { display: none }
+.player-lead { color: var(--gong-muted); font-weight: 600; margin-bottom: 6px }
 .player-time {
-  margin-block: 14px; text-align: center; color: var(--gong-time);
+  margin-block: 4px 14px; text-align: center; color: var(--gong-time);
   font: 800 min(32vw, 16dvh, 9.5rem)/1 var(--gong-display);
   letter-spacing: -.03em; font-variant-numeric: tabular-nums;
 }
@@ -382,6 +393,37 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .player-step { width: 50px; display: grid; place-items: center; border: 1px solid #78787e; color: var(--gong-text) }
 .player-step:disabled { opacity: .4 }
 .player-controls .button.secondary { background: transparent; color: var(--gong-text); border-color: #78787e }
+/* The whole screen changes with the cue. Only a working set shows motion. */
+.workout-player[data-stage="rest"] {
+  --gong-bg: #bcf4df; --gong-text: #07382e; --gong-muted: #295a50;
+  --gong-time: #075849; --gong-action: #07382e; --gong-divider: #8bc7b2;
+  --focus: #07382e; color-scheme: light;
+}
+.workout-player[data-stage="rest"] .player-step { border-color: var(--gong-muted) }
+.workout-player:is([data-stage="ready"], [data-stage="transition"]) {
+  --gong-bg: #142d61; --gong-muted: #c9dbff; --gong-time: #b7d4ff;
+  --gong-action: #e4efff; --gong-divider: #435d8d; --focus: #fff;
+}
+.workout-player[data-stage="paused"] {
+  --gong-bg: #303038; --gong-time: #dedee4; --gong-action: #fff;
+  --gong-muted: #d3d3de; --gong-divider: #696973;
+}
+.workout-player:not([data-stage="work"],[data-stage="finished"]) .player-screen {
+  grid-template-rows: 1fr auto;
+}
+.workout-player:not([data-stage="work"],[data-stage="finished"]) .player-readout {
+  align-self: stretch; display: flex; flex-direction: column;
+}
+.workout-player:not([data-stage="work"],[data-stage="finished"]) .player-command {
+  margin-top: auto; padding-top: 14px; font-size: min(15vw,9dvh,5rem);
+}
+.workout-player[data-stage="rest"] .player-command { font-size: min(20vw,12dvh,6rem) }
+.workout-player:not([data-stage="work"],[data-stage="finished"]) .player-stage {
+  margin-block: auto; padding-block: 18px;
+}
+.workout-player:not([data-stage="work"],[data-stage="finished"]) .player-exercise {
+  text-transform: none; font-size: 1.5rem;
+}
 .workout-player[data-stage="finished"] .player-screen {
   display: flex; flex-direction: column; justify-content: center; gap: 20px;
 }
@@ -393,7 +435,8 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 }
 @media (max-height: 735px), (max-width: 360px) {
   .player-screen { padding: max(10px, env(safe-area-inset-top)) 16px max(10px, env(safe-area-inset-bottom)) }
-  .player-time { margin-block: 6px; font-size: min(30vw, 14dvh) }
+  .player-command { margin-top: 5px }
+  .player-time { margin-block: 2px 6px; font-size: min(30vw, 14dvh) }
   .player-controls { gap: 5px }
   .player-stage { margin-block: 10px }
   .player-exercise { font-size: 1.5rem }
@@ -413,6 +456,17 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
     padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
   }
   .player-readout { align-self: center }
+  .player-command { font-size: min(6vw,9dvh,3rem); margin-top: 2px }
+  .workout-player:not([data-stage="work"],[data-stage="finished"]) .player-readout {
+    display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0,1fr));
+    grid-template-rows: repeat(4,auto); column-gap: 3vw; align-content: center;
+  }
+  .workout-player:not([data-stage="work"],[data-stage="finished"]) .player-command {
+    padding-top: 6px; font-size: min(7vw,12dvh,4rem);
+  }
+  .workout-player:not([data-stage="work"],[data-stage="finished"]) .player-stage {
+    grid-column: 2; grid-row: 1 / 5; padding: 0;
+  }
   .player-technique .technique-frame { max-height: min(36vw, 420px) }
   .player-time { font-size: min(14vw, 22dvh, 10rem) }
   .player-controls { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 3vw }

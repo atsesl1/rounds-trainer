@@ -158,9 +158,73 @@
     return {load, play, pause: () => audio.pause(), seek, position, sync, close};
   }
 
+  function screenLock(onChange) {
+    let active = false, away = false, wanted = false, closed = false;
+    let generation = 0, lock;
+
+    async function release(sentinel) {
+      try { await sentinel?.release(); } catch { /* iOS may have released it already. */ }
+    }
+
+    async function request(owner) {
+      let sentinel;
+      try {
+        sentinel = await navigator.wakeLock.request('screen');
+      } catch {
+        if (owner === generation) onChange('unavailable');
+        return;
+      }
+      // A late grant belongs to the old visibility or playback state.
+      if (owner !== generation) return release(sentinel);
+      if (sentinel.released) return onChange('unavailable');
+      lock = sentinel;
+      sentinel.addEventListener('release', () => {
+        if (lock !== sentinel) return;
+        lock = null;
+        // Wait for a real resume or visibility change before asking again.
+        onChange('unavailable');
+      }, {once:true});
+      onChange('active');
+    }
+
+    function sync() {
+      const next = active && !away && !document.hidden;
+      if (next === wanted) return;
+      wanted = next;
+      generation++;
+      if (wanted) return request(generation);
+      const previous = lock;
+      lock = null;
+      release(previous);
+      onChange('off');
+    }
+    function page(event) {
+      away = event.type === 'pagehide';
+      sync();
+    }
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('pagehide', page);
+    window.addEventListener('pageshow', page);
+    return {
+      setActive(value) {
+        if (closed) return;
+        active = value;
+        sync();
+      },
+      close() {
+        closed = true;
+        active = false;
+        document.removeEventListener('visibilitychange', sync);
+        window.removeEventListener('pagehide', page);
+        window.removeEventListener('pageshow', page);
+        sync();
+      },
+    };
+  }
+
   globalThis.RoundsPlayback = {
     available: /^https?:$/.test(location.protocol),
     prime(plan, voiceEnabled) { prepare(plan, voiceEnabled).promise.catch(() => {}); },
-    open,
+    open, screenLock,
   };
 })();

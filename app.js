@@ -78,6 +78,7 @@
       if (rawState===null) { state = null; storageIssue = ''; return; }
       const saved = JSON.parse(rawState);
       if (!saved || !validKey(saved.start) || !Array.isArray(saved.known) || saved.known.length>byId.size ||
+          (saved.extraSet!==undefined && typeof saved.extraSet!=='boolean') ||
           (saved.month!==undefined && (!validKey(saved.month) || saved.month<saved.start)) ||
           !saved.known.every(id=>byId.has(id)) || !Array.isArray(saved.history) ||
           !saved.history.every(h=>validSession(h) && h.date>=saved.start) ||
@@ -323,12 +324,14 @@
     const logged = s.history.some(h=>h.date===activeDay);
     const canStart = activeDay===now && !logged && p.blocks.length>0;
     const date = (activeDay===now?'Сегодня, ':cap(dateFmt(activeDay,{weekday:'long'}))+', ')+pretty(activeDay);
-    const status = !state?'Пример без записи\u00a0· ':logged?'Записано\u00a0· ':'';
+    const auto = state && !p.routine && !p.month && !s.routine && !currentMonth(s);
+    const program = p.month ? 'Бокс и гири на месяц' : auto ? 'Автоплан' : '';
+    const status = !state?'Пример без записи\u00a0· ':(logged?'Записано\u00a0· ':'')+(program?program+'\u00a0· ':'');
     const meta = status+date+(p.seconds?'\u00a0· '+length(p.seconds):'');
     const note = p.month && p.routine ? '<p class="plan-note"><strong>Занятие '+p.number+' из 8.</strong> '+esc(p.why)+'</p>'
       : p.reduced && !p.month ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
     const workout = p.blocks.length ? equipment(p.blocks)+exerciseList(p)
-      +'<p class="transition-note">'+icon('clock')+'<span>Между упражнениями — '+length(p.transition)+'. Отдых и переходы входят в общее время.</span></p>'
+      +'<p class="transition-note">'+icon('clock')+'<span>На смену упражнения — '+length(p.transition)+'. Начинай, когда увидишь «Работа».</span></p>'
       : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
     let actions = '';
     if (canStart) {
@@ -341,7 +344,11 @@
     } else if (activeDay!==now) {
       actions = '<button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану на сегодня</button>';
     }
-    return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(p.title)+'</h1>'+workout+actions+note+'</section>'
+    const recovery = p.kind==='light' && !p.month ? '<p class="subtle recovery-note">Можно пропустить. Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>' : '';
+    const volume = auto ? '<label class="choice auto-volume"><input type="checkbox" id="extra-set" '+(s.extraSet?'checked':'')+'>'
+      +'<span><strong>Ещё один силовой подход</strong><span class="dose">В одном упражнении автоплана, если позволяет время. После тяжёлого или неполного занятия прибавку пропустим.</span></span></label>' : '';
+    const books = auto || !state ? '<div><a class="text-btn" href="#month">Открыть программу по книгам '+icon('right')+'</a></div>' : '';
+    return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(p.title)+'</h1>'+recovery+workout+actions+volume+books+note+'</section>'
       + weekPanel(s)+methodCard(p);
   }
   function settingsPage() {
@@ -500,7 +507,7 @@
     closePlanDemo();
     const plan = M.plan(state || example(), activeDay);
     if (!plan.blocks.length || state?.history.some(h=>h.date===plan.date)) return;
-    let audio, screenLock, running = false, released = false, lockRequest = 0;
+    let audio, released = false;
 
     function ring(phase) {
       if (audio?.state !== 'running') return false;
@@ -529,23 +536,8 @@
       } catch { return false; }
     }
 
-    async function updateScreenLock() {
-      const request = ++lockRequest;
-      try {
-        if (!running || document.hidden) {
-          const previous = screenLock;
-          screenLock = null;
-          await previous?.release();
-        } else if (navigator.wakeLock && (!screenLock || screenLock.released)) {
-          const lock = await navigator.wakeLock.request('screen');
-          if (request === lockRequest) screenLock = lock;
-          else await lock.release();
-        }
-      } catch { /* The phone may reserve screen control for power saving. */ }
-    }
     function onVisibility() {
-      updateScreenLock();
-      if (running && !document.hidden && audio && audio.state !== 'running') audio.resume().catch(()=>{});
+      if (!document.hidden && audio && audio.state !== 'running') audio.resume().catch(()=>{});
     }
 
     globalThis.RoundsPlayer.open(plan, {
@@ -553,10 +545,8 @@
       onGesture: enableSound,
       onPhase: ring,
       onActive(active) {
-        running = active;
         if (active) document.addEventListener('visibilitychange', onVisibility);
         else document.removeEventListener('visibilitychange', onVisibility);
-        updateScreenLock();
       },
       onRelease() {
         released = true;
@@ -582,7 +572,7 @@
       +'<label class="field">Что помогло или мешало? <input type="text" name="note" maxlength="160" autocomplete="off" placeholder="Например, к концу терял равновесие"></label></fieldset>'
       +'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
-  function route() { const key=location.hash.slice(1); return Object.hasOwn(views,key)?key:'today'; }
+  function route() { const key=location.hash.slice(1); return key==='month'?'routines':Object.hasOwn(views,key)?key:'today'; }
   function nav() {
     document.body.dataset.view = view;
     const html = Object.entries(views).filter(([v])=>v!=='settings').map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
@@ -607,6 +597,12 @@
     main.innerHTML=warning+(view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
+    if (location.hash==='#month') {
+      const month=main.querySelector('.month');
+      month.open=true;
+      month.querySelector('summary').focus({preventScroll:true});
+      month.scrollIntoView({block:'start'});
+    }
     if (view==='history' && pendingHistoryDate) {
       const entry=document.getElementById('entry-'+pendingHistoryDate);
       pendingHistoryDate=''; entry?.focus({preventScroll:true}); entry?.scrollIntoView({block:'start'});
@@ -662,6 +658,17 @@
     else if (Object.hasOwn(views,a)) go(a);
   });
   document.addEventListener('change',e=>{
+    if (e.target.id==='extra-set' && state) {
+      const extraSet=e.target.checked;
+      if (!save({...state,extraSet})) {e.target.checked=!extraSet;return;}
+      activeDay=scheduledDate(state);
+      render(true);
+      const updated=main.querySelector('#extra-set');
+      updated?.focus({preventScroll:true});
+      const p=M.plan(state,activeDay);
+      const added=p.blocks.find(b=>b.sets===3 && byId.get(b.id).sets===2 && b.reps);
+      show(!extraSet?'Дополнительный подход отключён.':added?'Три подхода · '+byId.get(added.id).name+'.':'Настройка сохранена. Ближайшее занятие останется без прибавки.');
+    }
     if (e.target.name==='effort') e.target.setCustomValidity('');
     if (e.target.id==='history-filter') {historyFilter=e.target.value;render();main.querySelector('#history-filter')?.focus();}
   });
