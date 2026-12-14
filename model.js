@@ -266,10 +266,30 @@
     return [...new Set(routines.filter(r => ids.has(r.id)).flatMap(r => r.slots.map(slot => slot.id)))];
   }
 
+  // An old automatic plan has no preference. A deliberate opt-out survives updates.
+  function openDiary(saved, asOf = todayKey()) {
+    const s = saved || {start:asOf, known:[], history:[]};
+    if (!s.month && (s.routine || s.books === false)) return s;
+    if (s.month) {
+      const current = s.books ? s : {...s, books:true};
+      const cycle = monthSchedule(current,asOf);
+      if (cycle.done < cycle.days.length || asOf < cycle.end) return current;
+      // Older versions could log automatic workouts after a completed month.
+      if (!s.history.some(h=>h.date>=cycle.end && h.date<=asOf)) return {...current,month:cycle.end};
+    }
+    const history = pastSessions(s,addDays(asOf,1));
+    const mains = history.filter(h=>h.kind==='strength');
+    const last = mains.at(-1);
+    const due = last?.plan?.nextStrength || (last ? addDays(last.date,mains.length%2 ? 3 : 4) : s.start);
+    const free = history.at(-1)?.date === asOf ? addDays(asOf,1) : asOf;
+    return {...s,books:true,month:due>free ? due : free};
+  }
+
   // Keep the existing 3/4-day cadence. Only saved main workouts move the
   // sequence forward. The optional technique day fits in the longer gap.
   function monthSchedule(state, asOf = todayKey()) {
-    if (!state.month || !monthIds().every(id => state.known.includes(id))) return null;
+    // The default program can be viewed before confirming the day's movements.
+    if (!state.month || (!state.books && !monthIds().every(id => state.known.includes(id)))) return null;
     const history = pastSessions(state, addDays(asOf, 1));
     const prior = history.filter(h => h.kind === 'strength' && h.date < state.month).length;
     const logged = history.filter(h => h.kind === 'strength' && h.plan?.month === state.month);
@@ -403,9 +423,18 @@
     const kind = saved?.kind || planned;
     const items = globalThis.RoundsCatalog.items;
     const byId = new Map(items.map(item => [item.id, item]));
+    if (state.books && state.month && date >= asOf && date < state.month && !saved) {
+      return {date, month:state.month, kind:'rest', title:'День отдыха', blocks:[], seconds:0, minutes:0,
+        nextStrength:state.month, transition, why:'Первый урок начнётся в ближайший свободный силовой день.'};
+    }
     if (state.month && date >= state.month) {
       const month = monthSchedule(state, asOf);
       if (month && date < month.end) return bookDay(state, date, past, byId, month);
+      if (month && state.books) {
+        // Future previews after the last rest day follow another four-week cycle.
+        const cycle = {...state,month:addDays(month.end,28*Math.floor((ordinal(date)-ordinal(month.end))/28))};
+        return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf));
+      }
     }
     const known = new Set(state.known || []);
     const lighter = kind === 'strength' && wantsLighter(past);
@@ -572,5 +601,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, plan, routinePlan, monthIds, monthSchedule, week, progress, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, plan, routinePlan, monthIds, monthSchedule, week, progress, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
 })();

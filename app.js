@@ -75,15 +75,16 @@
   function read() {
     try {
       rawState = localStorage.getItem(dbKey);
-      if (rawState===null) { state = null; storageIssue = ''; return; }
-      const saved = JSON.parse(rawState);
-      if (!saved || !validKey(saved.start) || !Array.isArray(saved.known) || saved.known.length>byId.size ||
+      const saved = rawState===null ? null : JSON.parse(rawState);
+      if (rawState!==null && (!saved || !validKey(saved.start) || !Array.isArray(saved.known) || saved.known.length>byId.size ||
+          (saved.books!==undefined && typeof saved.books!=='boolean') ||
           (saved.extraSet!==undefined && typeof saved.extraSet!=='boolean') ||
           (saved.month!==undefined && (!validKey(saved.month) || saved.month<saved.start)) ||
           !saved.known.every(id=>byId.has(id)) || !Array.isArray(saved.history) ||
           !saved.history.every(h=>validSession(h) && h.date>=saved.start) ||
-          new Set(saved.history.map(h=>h.date)).size!==saved.history.length) throw Error();
-      state = saved; storageIssue = '';
+          new Set(saved.history.map(h=>h.date)).size!==saved.history.length)) throw Error();
+      state = M.openDiary(saved); storageIssue = '';
+      if (state!==saved) save(state);
     } catch { state = null; storageIssue = 'Браузер не открыл сохранённый дневник. Проверь доступ к хранилищу и обнови страницу. Существующие записи сохранены без изменений.'; }
   }
   function save(next) {
@@ -100,10 +101,6 @@
   function show(message) {
     const n = document.querySelector('#notice'); n.hidden = false; n.textContent = message;
     clearTimeout(toastTimer); toastTimer = setTimeout(()=>{n.hidden = true;},7000);
-  }
-  function example() {
-    const ids = ['march','goblet-squat','deadlift','row','lateral-raise','boxer-step'].filter(id=>byId.has(id));
-    return {start:localToday(),known:ids,history:[]};
   }
   function sourceLink(source) {
     return '<a href="'+esc(source.url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.title)+' ↗</a>';
@@ -226,6 +223,9 @@
     const month = s && M.monthSchedule(s);
     return month && localToday()<month.end ? month : null;
   }
+  function nextLesson(month,from,history) {
+    return month.days.flatMap(d=>[d.date,d.light]).find(d=>d && d>=from && !history.some(h=>h.date===d)) || month.end;
+  }
   function monthCard(s, active, date) {
     const ids = M.monthIds();
     const missing = ids.filter(id=>!s.known.includes(id));
@@ -265,8 +265,8 @@
       +'<p>Записывай повторы, время и усилие. Если оба круга на первой неделе выполнены без отметок «Тяжело», на третьей добавим по одному повтору к лёгким упражнениям в пределах диапазона. После переноса прибавку пропустим.</p>'
       +'<p>На лёгком занятии приставной шаг растёт с 30 до 45 и затем до 60 секунд за раунд, если в прошлый раз всё выполнено и шаг дался легко. После тяжёлой или неполной тренировки уменьшим нагрузку. Четвёртая неделя облегчённая.</p>'
       +'<p>Расписание и правила прибавки адаптированы для дома. Из пособий взяты принципы планирования и самоконтроля.</p>'+references(C.monthRefs)+'</details>'
-      +(active?'':weeks)+'<p class="subtle">После программы вернётся '+(resume?'комплекс «'+esc(resume)+'»':'чередование тренировок А и Б')+'. Записи останутся в дневнике.</p>'
-      +(active?'<button class="text-btn" type="button" data-action="stop-month">Выйти из программы</button>':'')+'</div></details>';
+      +(active?'':weeks)+'<p class="subtle">После четвёртой недели начнётся новый цикл. Результаты останутся в дневнике.</p>'
+      +(active?'<button class="text-btn" type="button" data-action="stop-month">'+(resume?'Вернуться к комплексу «'+esc(resume)+'»':'Перейти на автоплан')+'</button>':'')+'</div></details>';
   }
   function routinesPage() {
     const s=state || {start:localToday(),known:[],history:[]};
@@ -320,42 +320,61 @@
     return '<div class="equipment">'+(gear.join('') || 'Без веса')+'</div>';
   }
   function todayPage() {
-    const s = state || example(), now = localToday(), p = M.plan(s,activeDay);
+    const s = state || M.openDiary(null), now = localToday(), p = M.plan(s,activeDay);
     const logged = s.history.some(h=>h.date===activeDay);
-    const canStart = activeDay===now && !logged && p.blocks.length>0;
+    const canStart = state && activeDay===now && !logged && p.blocks.length>0;
+    const month = currentMonth(s);
     const date = (activeDay===now?'Сегодня, ':cap(dateFmt(activeDay,{weekday:'long'}))+', ')+pretty(activeDay);
-    const auto = state && !p.routine && !p.month && !s.routine && !currentMonth(s);
+    const auto = state && !p.routine && !p.month && !s.routine && !month;
     const program = p.month ? 'Бокс и гири на месяц' : auto ? 'Автоплан' : '';
-    const status = !state?'Пример без записи\u00a0· ':(logged?'Записано\u00a0· ':'')+(program?program+'\u00a0· ':'');
-    const meta = status+date+(p.seconds?'\u00a0· '+length(p.seconds):'');
+    const doneToday = month && logged && activeDay===now;
+    const meta = [logged?'Записано':program,date,!doneToday && p.seconds && length(p.seconds)].filter(Boolean).join('\u00a0· ');
     const note = p.month && p.routine ? '<p class="plan-note"><strong>Занятие '+p.number+' из 8.</strong> '+esc(p.why)+'</p>'
       : p.reduced && !p.month ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
+    let next = '';
+    if (month && (doneToday || (activeDay>=now && p.kind!=='strength'))) {
+      const nextDate = activeDay<month.end ? nextLesson(month,M.addDays(activeDay,1),s.history) : p.nextStrength;
+      const lesson = M.plan(s,nextDate,now);
+      const label = lesson.kind==='light' ? 'По желанию' : nextDate===s.month && !program ? 'Бокс и гири на месяц' : 'Следующий урок';
+      next = '<button type="button" class="month-row next-lesson" data-open-date="'+nextDate+'"><span><span class="dose">'+label+'&nbsp;· '+pretty(nextDate).replace(' ','&nbsp;')+'</span><strong>'+esc(lesson.title)+'</strong></span>'+icon('right')+'</button>';
+    }
     const workout = p.blocks.length ? equipment(p.blocks)+exerciseList(p)
       +'<p class="transition-note">'+icon('clock')+'<span>На смену упражнения — '+length(p.transition)+'. Начинай, когда увидишь «Работа».</span></p>'
-      : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
+      : next ? '' : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
     let actions = '';
     if (canStart) {
       RoundsPlayer.prime(p);
-      actions = '<div class="start-bar"><button type="button" class="button" data-action="start">'+icon('play')+'Начать тренировку</button></div>'
-        + (state ? '<button type="button" class="text-btn" data-action="record">Записать результат '+icon('right')+'</button>'
-          : '<a class="text-btn" href="#settings">Выбрать свои упражнения '+icon('right')+'</a>');
+      const unseen = p.blocks.filter(b=>!s.known.includes(b.id));
+      const familiar = unseen.length ? '<label class="choice day-confirm"><input type="checkbox" required id="day-familiar"><span>Мне знакомы эти движения'+(unseen.some(b=>b.id==='pair-squat')?', включая присед с двумя гирями по 12 кг':'')+'</span></label>' : '';
+      actions = '<div class="start-bar">'+familiar+'<button type="button" class="button" data-action="start">'+icon('play')+'Начать тренировку</button></div>'
+        +'<button type="button" class="text-btn" data-action="record">Записать результат '+icon('right')+'</button>';
     } else if (logged) {
       actions = '<button type="button" class="text-btn" data-action="history">Посмотреть запись '+icon('right')+'</button>';
     } else if (activeDay!==now) {
       actions = '<button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану на сегодня</button>';
     }
-    const recovery = p.kind==='light' && !p.month ? '<p class="subtle recovery-note">Можно пропустить. Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>' : '';
+    const recovery = p.kind==='light' && !logged ? '<p class="subtle recovery-note">Можно пропустить.'+(next?'':' Следующая силовая тренировка — '+pretty(p.nextStrength)+'.')+'</p>' : '';
     const volume = auto ? '<label class="choice auto-volume"><input type="checkbox" id="extra-set" '+(s.extraSet?'checked':'')+'>'
       +'<span><strong>Ещё один силовой подход</strong><span class="dose">В одном упражнении автоплана, если позволяет время. После тяжёлого или неполного занятия прибавку пропустим.</span></span></label>' : '';
-    const books = auto || !state ? '<div><a class="text-btn" href="#month">Открыть программу по книгам '+icon('right')+'</a></div>' : '';
-    return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(p.title)+'</h1>'+recovery+workout+actions+volume+books+note+'</section>'
-      + weekPanel(s)+methodCard(p);
+    const books = auto ? '<div><a class="text-btn" href="#month">Открыть программу по книгам '+icon('right')+'</a></div>' : '';
+    const title = doneToday ? 'На сегодня всё' : p.title;
+    const body = doneToday ? '<p>'+esc(p.title)+'&nbsp;· '+length(p.seconds)+'</p>'+next+actions+'<details class="sources"><summary>План занятия '+icon('down')+'</summary>'+workout+methodCard(p)+'</details>'
+      : recovery+workout+next+actions+volume+books+note;
+    return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(title)+'</h1>'+body+'</section>'
+      + weekPanel(s)+(doneToday?'':methodCard(p));
+  }
+  function missingGroup(known) {
+    return ['strength','sport','warmup'].find(group=>!known.some(id=>byId.get(id).group===group));
   }
   function settingsPage() {
+    const auto=location.hash==='#auto';
+    const monthly=!auto && currentMonth(state);
     const known = new Set(state?.known || ['march']);
     const routine = C.routines.find(r=>r.id===state?.routine);
     const groups = [['strength','Силовые упражнения'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
-    return '<div class="page-head"><h1 class="view-title">'+(state?'Настройки':'Твои упражнения')+'</h1><p class="subtle">Отметь знакомые движения: хотя бы одно для разминки, одно силовое и один спортивный раунд.</p>'+(currentMonth(state)?'<p class="subtle">Если убрать движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(state?'Сохранить выбор':'Составить мой план')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. На старте в неделе две силовые тренировки.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
+    const hint = monthly ? 'Отметь знакомые движения. Остальные можно подтвердить перед занятием.' : 'Отметь хотя бы одно движение для разминки, одно силовое упражнение и один спортивный раунд.';
+    return '<div class="page-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'
+      +(monthly?'<p class="subtle">Если убрать знакомое движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':!auto && routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(auto?'Включить автоплан':'Сохранить выбор')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. На старте в неделе две силовые тренировки.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
   function resultDose(r,item) {
     if (!r.sets) return 'Пропущено';
@@ -447,8 +466,7 @@
   }
   function nextWorkout(history) {
     const month = currentMonth(state), now = localToday();
-    const date = month ? month.days.flatMap(d=>[d.date,d.light]).find(d=>d && d>=now && !history.some(h=>h.date===d)) : scheduledDate(state);
-    if (!date) return '<p class="plan-note">Все основные занятия записаны. <a href="#routines">Посмотреть программу</a></p>';
+    const date = month ? nextLesson(month,now,history) : scheduledDate(state);
     const next = M.plan(state,date);
     const previous = history.find(h=>h.date<date && h.kind===next.kind && h.plan?.routine===next.routine && h.plan?.month===next.month);
     const comparisons = next.blocks.map(b=>{
@@ -503,10 +521,8 @@
     render(true);
   }
 
-  function startWorkout() {
+  function startWorkout(plan) {
     closePlanDemo();
-    const plan = M.plan(state || example(), activeDay);
-    if (!plan.blocks.length || state?.history.some(h=>h.date===plan.date)) return;
     let audio, released = false;
 
     function ring(phase) {
@@ -572,7 +588,7 @@
       +'<label class="field">Что помогло или мешало? <input type="text" name="note" maxlength="160" autocomplete="off" placeholder="Например, к концу терял равновесие"></label></fieldset>'
       +'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
-  function route() { const key=location.hash.slice(1); return key==='month'?'routines':Object.hasOwn(views,key)?key:'today'; }
+  function route() { const key=location.hash.slice(1); return key==='auto'?'settings':key==='month'?'routines':Object.hasOwn(views,key)?key:'today'; }
   function nav() {
     document.body.dataset.view = view;
     const html = Object.entries(views).filter(([v])=>v!=='settings').map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
@@ -585,7 +601,7 @@
     const month = currentMonth(state);
     const week = month && activeDay<month.end && month.days.findLast(day=>day.date<=activeDay)?.week;
     link.hidden = view!=='today' || recording;
-    link.innerHTML = icon('calendar')+(week?'Неделя '+week+' из 4':'Комплексы')+icon('right');
+    link.innerHTML = icon('calendar')+(week?'Неделя '+week+' из 4':month?'Программа':'Комплексы')+icon('right');
     link.classList.toggle('month-progress',Boolean(month));
   }
   function render(focus=false) {
@@ -644,20 +660,37 @@
     }
     const a=button.dataset.action;
     if (a==='copy-progress') { copyProgress(); return; }
-    if (a==='stop-month' && state?.month) {
-      const {month,...next}=state;
-      if (save(next)) { go('routines'); show('Программа остановлена. Записи в дневнике сохранены.'); }
+    if ((a==='stop-month' && state?.month) || (a==='auto' && state)) {
+      const {month,routine,...next}=state;
+      if (a==='stop-month' && routine) next.routine=routine;
+      else if (missingGroup(state.known)) {
+        location.hash='auto';
+        return;
+      }
+      if (save({...next,books:false})) { go('today'); show('План изменён. Записи в дневнике сохранены.'); }
     }
-    else if (a==='auto' && state) {
-      const {routine,...next}=state;
-      if (save(next)) { go('today'); show('В силовые дни снова чередуются тренировки А и Б.'); }
+    else if ((a==='start' || a==='record') && state && activeDay===localToday()) {
+      const plan=M.plan(state,activeDay);
+      if (!plan.blocks.length || state.history.some(h=>h.date===activeDay)) return;
+      if (plan.blocks.some(b=>!state.known.includes(b.id))) {
+        const check=document.getElementById('day-familiar');
+        if (!check?.checked) {
+          check?.setCustomValidity('Подтверди, что тебе знакомы движения на сегодня.');
+          check?.reportValidity();
+          return;
+        }
+        const known=[...new Set([...state.known,...plan.blocks.map(b=>b.id)])];
+        if (!save({...state,known})) return;
+        check.closest('label').remove();
+      }
+      if (a==='start') startWorkout(plan);
+      else beginRecording(plan);
     }
-    else if (a==='start' && activeDay===localToday()) startWorkout();
-    else if (a==='record' && state && activeDay===localToday()) beginRecording(M.plan(state,activeDay));
     else if (a==='history') { historyFilter='';pendingHistoryDate=activeDay;go('history'); }
     else if (Object.hasOwn(views,a)) go(a);
   });
   document.addEventListener('change',e=>{
+    if (e.target.id==='day-familiar') e.target.setCustomValidity('');
     if (e.target.id==='extra-set' && state) {
       const extraSet=e.target.checked;
       if (!save({...state,extraSet})) {e.target.checked=!extraSet;return;}
@@ -694,10 +727,7 @@
       const s=state || {start:localToday(),known:[],history:[]};
       const month=scheduledDate(s);
       const known=[...new Set([...s.known,...M.monthIds()])];
-      if (save({...s,month,known})) {
-        activeDay=month;
-        location.hash='today';
-      }
+      if (save({...s,month,known,books:true})) go('today');
       return;
     }
     if (form.matches('.routine-form')) {
@@ -705,7 +735,7 @@
       const routine=C.routines.find(r=>r.id===form.dataset.routine);
       if (!routine || !form.reportValidity()) return;
       const known=[...new Set([...(state?.known || []),...routine.slots.map(slot=>slot.id)])];
-      if (save({...state,start:state?.start || localToday(),known,routine:routine.id,month:undefined,history:state?.history || []})) {
+      if (save({...state,start:state?.start || localToday(),known,routine:routine.id,month:undefined,books:false,history:state?.history || []})) {
         go('today'); show('Комплекс «'+routine.name+'» в плане на '+pretty(scheduledDate(state))+'.');
       }
       return;
@@ -714,17 +744,22 @@
     e.preventDefault();
     if(form.id==='settings-form') {
       const known=new FormData(form).getAll('known').filter(id=>byId.has(id));
-      for(const [group,error] of [['strength','Выбери хотя бы одно знакомое силовое упражнение.'],['sport','Выбери хотя бы один спортивный раунд без веса.'],['warmup','Выбери знакомое движение для разминки.']]) {
-        if(!known.some(id=>byId.get(id).group===group)) { formError('settings-error',error,form.querySelector('[value="'+C.items.find(i=>i.group===group).id+'"]'));return; }
+      const auto=location.hash==='#auto';
+      const active=currentMonth(state);
+      const stop=auto || (active && M.monthIds().some(id=>state.known.includes(id) && !known.includes(id)));
+      const group=missingGroup(known);
+      if ((!active || stop) && group) {
+        const errors={strength:'Выбери хотя бы одно знакомое силовое упражнение.',sport:'Выбери хотя бы один спортивный раунд без веса.',warmup:'Выбери знакомое движение для разминки.'};
+        return formError('settings-error',errors[group],form.querySelector('[value="'+C.items.find(i=>i.group===group).id+'"]'));
       }
       const next={...state,start:state?.start || localToday(),known,history:state?.history || []};
       const current=C.routines.find(r=>r.id===next.routine);
       const lost=current && !current.slots.every(slot=>known.includes(slot.id));
-      if (lost) delete next.routine;
-      const stop=currentMonth(state) && M.monthIds().some(id=>!known.includes(id));
+      if (lost || auto) delete next.routine;
       if (stop) delete next.month;
+      if (!next.month) next.books=false;
       if(save(next)) {
-        go('today'); show(stop?'Одно из движений убрано. Программа остановлена, дневник сохранён.':lost && !next.month?'Выбор сохранён. В силовые дни снова чередуются тренировки А и Б.':'План составлен по твоему выбору.');
+        go('today'); show(auto?'Автоплан включён.':stop?'Программа остановлена. Записи в дневнике сохранены.':'Выбор сохранён.');
       }
       return;
     }
@@ -759,8 +794,18 @@
   window.addEventListener('hashchange',()=>{recording=false;render(true);});
   window.addEventListener('storage',e=>{ if(e.key===dbKey || e.key===null) {read(); render(); show('Дневник обновлён в другой вкладке.');} });
   let renderDate=localToday();
-  document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden && renderDate!==localToday()){renderDate=localToday();if(!recording){activeDay=renderDate;render();}}
-  });
+  function resume() {
+    if (document.hidden || recording || document.querySelector('.workout-player[open]')) return;
+    const now=localToday();
+    const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    if ([...main.querySelectorAll('form input[type=checkbox]')].some(input=>input.checked!==input.defaultChecked)) return;
+    if (now===renderDate && (!standalone || (view==='today' && activeDay===now))) return;
+    renderDate=activeDay=now;
+    read();
+    if (view!=='today') window.history.replaceState(null,'','#today');
+    render(true);
+  }
+  document.addEventListener('visibilitychange',resume);
+  window.addEventListener('pageshow',e=>{ if(e.persisted) resume(); });
   read();render();
 })();
