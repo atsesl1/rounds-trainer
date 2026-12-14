@@ -246,7 +246,8 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .routine-head .dose { margin-top: 4px; font-variant-numeric: tabular-nums }
 .month, .routine-list, .history-cards { border-top: 1px solid var(--line) }
 .month > summary strong, .next-workout h2, .progress h2 { font: normal clamp(1.5rem,5vw,1.875rem)/1.15 Georgia,serif; letter-spacing: -.025em }
-.month-meter { display: flex; gap: 5px; margin-block: 12px 8px }
+.month-meter { display: flex; gap: 2px; margin-block: 12px 8px }
+.month-meter i:nth-child(7n+1):not(:first-child) { margin-left: 5px }
 .month-meter i { flex: 1; height: 6px; border-radius: 4px; background: var(--line) }
 .month-meter .logged { background: var(--accent) }
 .month-meter .upcoming { border: 1.5px solid var(--accent); background: transparent }
