@@ -406,7 +406,7 @@
     const rounds = [];
     const dialog = document.createElement('dialog');
     dialog.className = 'workout-player check-player';
-    dialog.setAttribute('aria-label',box?'Проверка выносливости':'Проверка силы');
+    dialog.setAttribute('aria-label',box?'Проверка выносливости в раундах':'Проверка силовой выносливости');
     dialog.innerHTML = `<div class="check-screen">
       <div class="check-prompt">
         <p class="player-count"></p>
@@ -416,9 +416,8 @@
       </div>
       <div class="player-controls">
         <div class="player-technique" hidden></div>
-        <div class="player-actions" hidden><button class="player-primary" type="button">Подход готов</button></div>
         <div class="check-log" hidden>
-          <label>${box?'Сколько чистых пар?':'Чистые повторы'} <input name="count" type="number" inputmode="numeric" min="0"></label>
+          <label>${box?'Сколько чистых пар?':'Чистые повторы за '+steps[0].work+' с'} <input name="count" type="number" inputmode="numeric" min="0" step="1"></label>
           <fieldset class="options-list"><legend>${box?'Усилие':'Запас повторов'}</legend>
             <div class="fit-choices">
               <label><input name="effort" type="radio" value="easy">${box?'Легко':'4+'}</label>
@@ -438,7 +437,6 @@
     const title = dialog.querySelector('h2');
     const hint = dialog.querySelector('.check-hint');
     const technique = dialog.querySelector('.player-technique');
-    const actions = dialog.querySelector('.player-actions');
     const log = dialog.querySelector('.check-log');
     const count = log.querySelector('[name=count]');
     const stop = dialog.querySelector('.check-stop');
@@ -473,11 +471,10 @@
       time.textContent = clock(seconds);
       title.textContent = item.name;
       hint.textContent = resting ? restHint() : box ? 'Держи ровный темп. Считай чистые пары.' :
-        item.load+' · до '+step.cap+' повторов. Оставь 2–3 в запасе.'+(item.load==='Без веса'?'':' Сначала поставь вес на пол.');
+        item.load+' · '+step.work+' секунд. Считай только чистые повторы.';
       cancel.hidden = next!=='ready';
       stop.hidden = next==='ready';
       log.hidden = !resting;
-      actions.hidden = !working || box;
       technique.hidden = !working;
       demo?.close();
       demo = null;
@@ -492,26 +489,20 @@
         'Работа. '+sequence+'. '+item.name+'. '+(box?'Две минуты.':hint.textContent);
       voice?.speak(cue,started+10000);
     }
-    function recordWork() {
-      const {id,work,cap} = steps[index];
-      const seconds = Math.max(1,Math.min(work,Math.round((Date.now()-started)/1000)));
+    function recordWork(stopped=false) {
+      const {id,work} = steps[index];
+      const seconds = stopped ? Math.max(1,Math.min(work,Math.floor((Date.now()-started)/1000))) : work;
       rounds.push({id,seconds,count:'',effort:''});
       count.value = '';
-      count.max = cap;
       for (const input of log.querySelectorAll(':checked')) input.checked = false;
     }
-    function finishSet() {
-      if (stage!=='work') return;
-      recordWork();
-      enter('rest');
-    }
     function recordRest() {
-      rounds[index].count = count.value && count.validity.valid ? count.valueAsNumber : '';
+      rounds[index].count = count.validity.valid && Number.isSafeInteger(count.valueAsNumber) ? count.valueAsNumber : '';
       rounds[index].effort = effort();
     }
     function finish(why) {
       if (!dialog.open) return;
-      if (stage==='work') recordWork();
+      if (stage==='work') recordWork(true);
       if (stage==='rest') recordRest();
       if (rounds.length && why!=='interrupted') onPhase();
       dialog.close(why);
@@ -521,7 +512,10 @@
       const left = Math.ceil((end-Date.now())/1000);
       if (left<=0) {
         if (stage==='ready') return enter('work');
-        if (stage==='work') return finishSet();
+        if (stage==='work') {
+          recordWork();
+          return enter('rest');
+        }
         if (!steps[index+1]) return finish('complete');
         if (tooHard()) return finish('stopped');
         recordRest();
@@ -539,12 +533,12 @@
       if (document.hidden || location.hash!=='#check') finish('interrupted');
     }
     log.oninput = ()=>{
-      const message = count.validity.valid ? restHint() : 'Введи целое число от 0 до '+count.max+'.';
+      const message = count.validity.valid && (!count.value || Number.isSafeInteger(count.valueAsNumber))
+        ? restHint() : 'Введи целое число от нуля и выше.';
       if (hint.textContent===message) return;
       hint.textContent = message;
       if (tooHard() && steps[index+1]) voice?.speak(message,end);
     };
-    actions.querySelector('button').onclick = finishSet;
     stop.onclick = ()=>finish('stopped');
     cancel.onclick = ()=>dialog.close();
     dialog.oncancel = e=>{ e.preventDefault(); finish('stopped'); };

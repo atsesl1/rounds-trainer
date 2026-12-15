@@ -311,7 +311,7 @@
     const logged = history.filter(h=>h.plan?.daily && h.plan.month===state.month);
     // Test days have their own results and do not consume a lesson or count as a missed day.
     const testDays = new Set((Array.isArray(state.checks) ? state.checks : [])
-      .filter(c=>c?.version===2 && !c.after && validCheck(c) && c.date<=asOf).map(c=>c.date));
+      .filter(c=>c?.version && !c.after && validCheck(c) && c.date<=asOf).map(c=>c.date));
     for (const h of history) testDays.delete(h.date);
     let next = state.month;
     const days = Array.from({length:month.length*7}, (_,i)=>{
@@ -331,9 +331,10 @@
     return session?.fit === 'lighter' || session?.plan?.blocks.some(b => !completed(session, b));
   }
 
+  const checkVersion = 3;
   const checks = {
     boxing:{id:'shadow-boxing',title:'Бокс',task:'Выносливость в раундах'},
-    strength:{id:'deadlift',title:'Гири',task:'Сила и запас повторов'}
+    strength:{id:'deadlift',title:'Гири',task:'Силовая выносливость'}
   };
   function checkSteps(kind, variants={}) {
     const boxing = kind==='boxing';
@@ -342,13 +343,21 @@
     const sets = boxing ? 3 : 2;
     return ids.flatMap((id,index)=>Array.from({length:sets},(_,i)=>({
       id, set:i+1, sets, work:boxing?120:45,
-      rest:boxing || (index===ids.length-1 && i===sets-1) ? 60 : 120,
-      cap:boxing ? 200 : id==='double-deadlift' ? 8 : 10
+      rest:boxing || (index===ids.length-1 && i===sets-1) ? 60 : 120
     })));
   }
 
   function recordedSteps(c) {
     return checkSteps(c.kind,{double:c.rounds[0]?.id==='double-deadlift',full:c.rounds[2]?.id==='pushup'});
+  }
+
+  // Only for reading the former stop-at-target checks in an existing diary.
+  function legacyLimit(id) {
+    return id==='shadow-boxing' ? 200 : id==='double-deadlift' ? 8 : 10;
+  }
+
+  function timedCheck(c) {
+    return c.version===checkVersion || (c.version===2 && c.kind==='boxing');
   }
 
   function validCheck(c) {
@@ -358,14 +367,14 @@
         (c.after!==undefined && typeof c.after!=='boolean')) return false;
     const effort = value=>['easy','right','hard'].includes(value);
     if (c.version===undefined) return Number.isInteger(c.seconds) && c.seconds>=1 && c.seconds<=90 && effort(c.effort);
-    if (c.version!==2 || !Array.isArray(c.rounds) || !c.rounds.length) return false;
+    if (![2,checkVersion].includes(c.version) || !Array.isArray(c.rounds) || !c.rounds.length) return false;
     const steps = recordedSteps(c);
     if (c.rounds.length>steps.length || (c.quality!=='short' && c.rounds.length!==steps.length)) return false;
     return c.rounds.every((r,i)=>{
       const step = steps[i];
       return r && r.id===step.id && Number.isInteger(r.seconds) && r.seconds>=1 && r.seconds<=step.work &&
-        (c.kind!=='boxing' || r.seconds===step.work || (c.quality==='short' && i===c.rounds.length-1)) &&
-        Number.isInteger(r.count) && r.count>=0 && r.count<=step.cap && effort(r.effort);
+        (!timedCheck(c) || r.seconds===step.work || (c.quality==='short' && i===c.rounds.length-1)) &&
+        Number.isSafeInteger(r.count) && r.count>=0 && (c.version!==2 || r.count<=legacyLimit(r.id)) && effort(r.effort);
     });
   }
 
@@ -376,10 +385,14 @@
     if (!c.version) return c.effort==='hard' ? 'ease' : 'base';
     if (c.rounds.some(r=>!r.count || r.effort==='hard')) return 'ease';
     if (c.rounds.some(r=>r.effort!=='easy')) return 'base';
-    const steps = recordedSteps(c);
+    if (!timedCheck(c)) {
+      return c.rounds.every(r=>r.count===legacyLimit(r.id) && r.seconds>=r.count*3) ? 'build' : 'base';
+    }
+    // Compare output over equal intervals. Speed per rep is not a technique score.
     const steady = c.kind==='boxing'
       ? c.rounds.every(r=>r.count>=30 && r.count>=c.rounds[0].count*0.9)
-      : c.rounds.every((r,i)=>r.count===steps[i].cap && r.seconds>=r.count*3);
+      : c.rounds.every((r,i)=>r.count>=globalThis.RoundsCatalog.items.find(item=>item.id===r.id).min &&
+          (i%2===0 || r.count>=c.rounds[i-1].count*0.9));
     return steady ? 'build' : 'base';
   }
 
@@ -391,7 +404,7 @@
   // Apply the weaker set to the same movement only, until it has a new diary entry.
   function strengthLimits(check, past) {
     const limits = new Map();
-    if (check?.version!==2) return limits;
+    if (!check?.version) return limits;
     for (const r of check.rounds) {
       const logged = past.some(h=>h.kind==='strength' && (h.date>check.date || (!check.after && h.date===check.date)) &&
         h.results.some(row=>row.id===r.id && row.sets>0));
@@ -714,5 +727,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkSteps, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
 })();
