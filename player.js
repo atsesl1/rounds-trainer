@@ -398,91 +398,175 @@
     else startForeground();
   }
 
-  // A test measures a finished task, not the playback position of a workout.
-  function measure(kind, {onGesture,onPhase,onRelease,onResult}) {
-    if (document.querySelector('.workout-player[open]')) return;
-    const task = RoundsModel.checks[kind];
+  // Measure each effort separately. Ending a strength set early starts a full rest.
+  function measure(kind, steps, {onGesture,onPhase,onRelease,onResult}) {
+    if (!steps.length || document.querySelector('.workout-player[open]')) return;
+    const box = kind==='boxing';
+    const items = new Map(RoundsCatalog.items.map(item=>[item.id,item]));
+    const rounds = [];
     const dialog = document.createElement('dialog');
     dialog.className = 'workout-player check-player';
-    dialog.setAttribute('aria-label','Проверка нагрузки');
+    dialog.setAttribute('aria-label',box?'Проверка выносливости':'Проверка силы');
     dialog.innerHTML = `<div class="check-screen">
       <div class="check-prompt">
+        <p class="player-count"></p>
         <p class="player-command" role="status"></p>
-        <div class="player-time" role="timer"></div>
-        <h2></h2><p class="check-hint"></p>
+        <div class="player-time" role="timer" aria-label="Оставшееся время"></div>
+        <h2></h2><p class="check-hint" role="status"></p>
       </div>
       <div class="player-controls">
-        <div class="player-actions"><button class="player-primary" type="button" hidden>Готово</button></div>
+        <div class="player-technique" hidden></div>
+        <div class="player-actions" hidden><button class="player-primary" type="button">Подход готов</button></div>
+        <div class="check-log" hidden>
+          <label>${box?'Сколько чистых пар?':'Чистые повторы'} <input name="count" type="number" inputmode="numeric" min="0"></label>
+          <fieldset class="options-list"><legend>${box?'Усилие':'Запас повторов'}</legend>
+            <div class="fit-choices">
+              <label><input name="effort" type="radio" value="easy">${box?'Легко':'4+'}</label>
+              <label><input name="effort" type="radio" value="right">${box?'В самый раз':'2–3'}</label>
+              <label><input name="effort" type="radio" value="hard">${box?'Тяжело':'0–1'}</label>
+            </div>
+          </fieldset>
+        </div>
+        <button type="button" class="text-btn check-stop" hidden>Завершить досрочно</button>
         <button type="button" class="text-btn check-cancel">Отменить проверку</button>
       </div>
     </div>`;
     document.body.append(dialog);
+    const position = dialog.querySelector('.player-count');
     const label = dialog.querySelector('.player-command');
     const time = dialog.querySelector('.player-time');
     const title = dialog.querySelector('h2');
     const hint = dialog.querySelector('.check-hint');
-    const stop = dialog.querySelector('.player-primary');
+    const technique = dialog.querySelector('.player-technique');
+    const actions = dialog.querySelector('.player-actions');
+    const log = dialog.querySelector('.check-log');
+    const count = log.querySelector('[name=count]');
+    const stop = dialog.querySelector('.check-stop');
     const cancel = dialog.querySelector('.check-cancel');
     const voice = voiceEnabled ? globalThis.RoundsVoice?.create() : null;
     const lock = RoundsPlayback.screenLock(()=>{});
-    let stage, started, result, timer;
+    let index = 0, stage, started, end, timer, demo, lastSecond;
 
-    function enter(next,message,heading,instruction) {
+    function restHint() {
+      const after = steps[index+1];
+      if (!after) return 'После сигнала попробуй спокойно произнести целую фразу.';
+      if (tooHard()) return 'Проверка закончится после отдыха. Продолжать не нужно.';
+      return 'Дальше — '+(box?'раунд '+after.set:after.set>1?'второй подход':items.get(after.id).name.toLowerCase())+'.';
+    }
+    function effort() {
+      return log.querySelector(':checked')?.value || '';
+    }
+    function tooHard() {
+      return effort()==='hard' || count.valueAsNumber===0;
+    }
+    function enter(next) {
+      const step = steps[index], item = items.get(step.id);
       stage = dialog.dataset.stage = next;
       started = Date.now();
-      label.textContent = message;
-      title.textContent = heading;
-      hint.textContent = instruction;
-      stop.hidden = next!=='work';
-      if (next==='work') stop.focus({preventScroll:true});
-      if (next!=='ready') onPhase({kind:next});
-      voice?.speak(message+'. '+heading, started+4500);
+      const seconds = next==='ready' ? 5 : step[next];
+      end = started + seconds*1000;
+      lastSecond = 0;
+      const working = next==='work', resting = next==='rest';
+      const sequence = (box?'Раунд ':'Подход ')+step.set+' из '+step.sets;
+      position.textContent = (box?'':'Упражнение '+(Math.floor(index/step.sets)+1)+' из '+steps.length/step.sets+' · ')+sequence;
+      label.textContent = working?'Работа':resting?'Отдых':'Готовься';
+      time.textContent = clock(seconds);
+      title.textContent = item.name;
+      hint.textContent = resting ? restHint() : box ? 'Держи ровный темп. Считай чистые пары.' :
+        item.load+' · до '+step.cap+' повторов. Оставь 2–3 в запасе.'+(item.load==='Без веса'?'':' Сначала поставь вес на пол.');
+      cancel.hidden = next!=='ready';
+      stop.hidden = next==='ready';
+      log.hidden = !resting;
+      actions.hidden = !working || box;
+      technique.hidden = !working;
+      demo?.close();
+      demo = null;
+      if (working) {
+        demo = RoundsTechnique.create(technique,item);
+        demo.play(true);
+      }
+      dialog.scrollTop = 0;
+      if (next==='ready') return;
+      onPhase({kind:next});
+      const cue = resting ? 'Отдых. '+(seconds===120?'Две минуты. ':'Одна минута. ')+hint.textContent :
+        'Работа. '+sequence+'. '+item.name+'. '+(box?'Две минуты.':hint.textContent);
+      voice?.speak(cue,started+10000);
     }
-    function finish(timedOut) {
+    function recordWork() {
+      const {id,work,cap} = steps[index];
+      const seconds = Math.max(1,Math.min(work,Math.round((Date.now()-started)/1000)));
+      rounds.push({id,seconds,count:'',effort:''});
+      count.value = '';
+      count.max = cap;
+      for (const input of log.querySelectorAll(':checked')) input.checked = false;
+    }
+    function finishSet() {
       if (stage!=='work') return;
-      const elapsed = Date.now()-started;
-      result = {seconds:Math.min(90,Math.max(1,Math.round(elapsed/1000))),timedOut:timedOut || elapsed>=90000};
-      enter('rest','Отдых',result.timedOut?'Время вышло':'Время — '+result.seconds+' с',
-        'Отдохни минуту. После сигнала попробуй сказать полную фразу без паузы на вдох.');
-      time.textContent = '01:00';
+      recordWork();
+      enter('rest');
+    }
+    function recordRest() {
+      rounds[index].count = count.value && count.validity.valid ? count.valueAsNumber : '';
+      rounds[index].effort = effort();
+    }
+    function finish(why) {
+      if (!dialog.open) return;
+      if (stage==='work') recordWork();
+      if (stage==='rest') recordRest();
+      if (rounds.length && why!=='interrupted') onPhase();
+      dialog.close(why);
     }
     function tick() {
       if (!dialog.open) return;
-      const elapsed = Math.max(0,Date.now()-started);
-      if (stage==='ready' && elapsed>=5000) {
-        enter('work','Работа',task.task,kind==='strength'
-          ? 'Сначала поставь гирю на пол. Затем нажми «Готово».' : 'Левая и правая вместе — одна пара. Закончи в своём темпе.');
-        time.textContent = '00:00';
-      } else if (stage==='work' && elapsed>=90000) finish(true);
-      else if (stage==='rest' && elapsed>=60000) {
-        onPhase();
-        dialog.close('complete');
-      } else time.textContent = clock(stage==='work' ? Math.floor(elapsed/1000) :
-        Math.ceil(((stage==='ready'?5000:60000)-elapsed)/1000));
+      const left = Math.ceil((end-Date.now())/1000);
+      if (left<=0) {
+        if (stage==='ready') return enter('work');
+        if (stage==='work') return finishSet();
+        if (!steps[index+1]) return finish('complete');
+        if (tooHard()) return finish('stopped');
+        recordRest();
+        index++;
+        return enter('work');
+      }
+      if (left===lastSecond) return;
+      lastSecond = left;
+      time.textContent = clock(left);
+      if (left<=5 && (stage!=='rest' || (steps[index+1] && !tooHard()))) {
+        voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000);
+      }
     }
     function interrupt() {
-      if (dialog.open && ((stage!=='rest' && document.hidden) || location.hash!=='#check')) dialog.close('interrupted');
+      if (document.hidden || location.hash!=='#check') finish('interrupted');
     }
-    stop.onclick = ()=>finish(false);
+    log.oninput = ()=>{
+      const message = count.validity.valid ? restHint() : 'Введи целое число от 0 до '+count.max+'.';
+      if (hint.textContent===message) return;
+      hint.textContent = message;
+      if (tooHard() && steps[index+1]) voice?.speak(message,end);
+    };
+    actions.querySelector('button').onclick = finishSet;
+    stop.onclick = ()=>finish('stopped');
     cancel.onclick = ()=>dialog.close();
+    dialog.oncancel = e=>{ e.preventDefault(); finish('stopped'); };
     dialog.onclose = ()=>{
       clearInterval(timer);
       document.removeEventListener('visibilitychange',interrupt);
       window.removeEventListener('hashchange',interrupt);
+      demo?.close();
       lock.close();
       voice?.close();
       const complete = dialog.returnValue==='complete';
-      if (complete) setTimeout(onRelease,500); // Let the end-of-rest signal finish.
+      if (rounds.length && dialog.returnValue!=='interrupted') setTimeout(onRelease,500); // Let the signal finish.
       else onRelease();
       dialog.remove();
-      onResult(complete ? result : null,dialog.returnValue==='interrupted');
+      onResult(rounds.length ? {rounds,stopped:!complete} : null,dialog.returnValue==='interrupted');
     };
     document.addEventListener('visibilitychange',interrupt);
     window.addEventListener('hashchange',interrupt);
     dialog.showModal();
     lock.setActive(true);
     onGesture(false);
-    enter('ready','Готовься',task.task,'Начинай после сигнала. Держи ровный темп.');
+    enter('ready');
     tick();
     timer=setInterval(tick,100);
   }

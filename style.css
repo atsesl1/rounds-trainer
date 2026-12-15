@@ -321,8 +321,23 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .check-body { max-width: 34rem }
 .check-body > * + * { margin-top: 16px }
 .check-body .button { width: 100% }
-.check-body .choice { border: 0; padding: 6px 0 16px }
-.check-body .option-row { padding-block: 8px 12px }
+.check-body .choice { border: 0; padding: 0 }
+.check-body .option-row { padding-block: 8px }
+.check-exercises { border-top: 1px solid var(--line) }
+.check-variants { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap: 12px }
+.check-fields-list { container-type: inline-size }
+.check-fields { display: grid; align-items: end; grid-template-columns: 1fr 1fr 1.4fr; gap: 10px; padding-block: 6px }
+.check-fields-list h3 { margin: 20px 0 6px }
+.check-fields > span { align-self: center; font-size: .9375rem; font-weight: 650 }
+.check-line { border-top: 1px solid var(--line); padding-block: 12px }
+.check-line p { margin-top: 4px }
+@container (max-width: 21rem) {
+  .check-fields { grid-template-columns: 1fr 1.4fr }
+  .check-fields > span { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1 }
+}
+@container (max-width: 16rem) {
+  .check-fields { grid-template-columns: 1fr }
+}
 .check-body .fit-choices { grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); margin: 0; gap: 0 12px }
 .check-body .fit-choices label { padding: 6px 0 }
 .check-body .options-list + .options-list { margin-top: 10px }
@@ -331,7 +346,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .check-picker { display: flex; padding: 4px; background: var(--tint); border-radius: 15px }
 .check-picker button { min-width: 0; flex: 1; border-radius: 11px; min-height: 44px; font-weight: 650 }
 .check-picker button[aria-pressed=true] { background: var(--paper); color: var(--accent) }
-.check-history .dose { margin: 3px 0 }
+.check-history .dose { margin: 3px 0; white-space: pre-line }
 .check-history p + p { padding-top: 12px; border-top: 1px solid var(--line) }
 .check-screen { max-width: 32rem; margin-inline: auto; min-height: 100%; display: grid; grid-template-rows: 1fr auto; text-align: center;
   padding: max(16px,env(safe-area-inset-top)) var(--inset) max(16px,env(safe-area-inset-bottom)) }
@@ -523,4 +538,33 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   .player-phase, .player-next strong { font-size: .875rem }
   .player-next { gap: 4px; font-size: .8125rem }
   .player-leave { font-size: .8125rem }
+}
+
+/* Между подходами можно записать результат, пока идёт отдых. */
+.check-player .player-controls, .check-prompt { min-width: 0 }
+.check-player .player-count { margin-inline: auto; color: var(--gong-muted); font-weight: 600 }
+.check-player .technique-frame { flex: none; height: min(28dvh, 60vw, 18rem, 100dvh - 23rem) }
+.check-player .check-prompt { container-type: inline-size }
+.check-log { text-align: start; color: var(--gong-text); --accent: var(--gong-action); container-type: inline-size }
+.check-log > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 650 }
+.check-log input[type=number] {
+  min-width: 0; width: 5rem; min-height: 48px; font-size: 1.125rem; text-align: center;
+  background: var(--paper); border: 1px solid var(--gong-muted); border-radius: 10px;
+}
+.check-log fieldset { margin-top: 16px }
+.check-log legend { font-size: 1rem }
+.check-log .fit-choices { margin: 0; grid-template-columns: repeat(auto-fit,minmax(min(100%,5.5rem),1fr)) }
+.check-log .fit-choices label { gap: 6px }
+@container (max-width: 17.5rem) {
+  .check-prompt h2 { font-size: 1rem }
+  .check-prompt .player-count { font-size: .875rem }
+  .check-log .fit-choices { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .check-log .fit-choices label { flex-direction: column; text-align: center }
+}
+@media (max-height: 640px) {
+  .check-player .technique-frame { height: 21dvh }
+  .check-player .check-hint { margin-top: 6px }
+}
+@media (orientation:landscape) and (max-height:450px) {
+  .check-player .technique-frame { height: 38dvh }
 }
