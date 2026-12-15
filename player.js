@@ -398,7 +398,96 @@
     else startForeground();
   }
 
-  globalThis.RoundsPlayer = {open, prime(plan) {
+  // A test measures a finished task, not the playback position of a workout.
+  function measure(kind, {onGesture,onPhase,onRelease,onResult}) {
+    if (document.querySelector('.workout-player[open]')) return;
+    const task = RoundsModel.checks[kind];
+    const dialog = document.createElement('dialog');
+    dialog.className = 'workout-player check-player';
+    dialog.setAttribute('aria-label','Проверка нагрузки');
+    dialog.innerHTML = `<div class="check-screen">
+      <div class="check-prompt">
+        <p class="player-command" role="status"></p>
+        <div class="player-time" role="timer"></div>
+        <h2></h2><p class="check-hint"></p>
+      </div>
+      <div class="player-controls">
+        <div class="player-actions"><button class="player-primary" type="button" hidden>Готово</button></div>
+        <button type="button" class="text-btn check-cancel">Отменить проверку</button>
+      </div>
+    </div>`;
+    document.body.append(dialog);
+    const label = dialog.querySelector('.player-command');
+    const time = dialog.querySelector('.player-time');
+    const title = dialog.querySelector('h2');
+    const hint = dialog.querySelector('.check-hint');
+    const stop = dialog.querySelector('.player-primary');
+    const cancel = dialog.querySelector('.check-cancel');
+    const voice = voiceEnabled ? globalThis.RoundsVoice?.create() : null;
+    const lock = RoundsPlayback.screenLock(()=>{});
+    let stage, started, result, timer;
+
+    function enter(next,message,heading,instruction) {
+      stage = dialog.dataset.stage = next;
+      started = Date.now();
+      label.textContent = message;
+      title.textContent = heading;
+      hint.textContent = instruction;
+      stop.hidden = next!=='work';
+      if (next==='work') stop.focus({preventScroll:true});
+      if (next!=='ready') onPhase({kind:next});
+      voice?.speak(message+'. '+heading, started+4500);
+    }
+    function finish(timedOut) {
+      if (stage!=='work') return;
+      const elapsed = Date.now()-started;
+      result = {seconds:Math.min(90,Math.max(1,Math.round(elapsed/1000))),timedOut:timedOut || elapsed>=90000};
+      enter('rest','Отдых',result.timedOut?'Время вышло':'Время — '+result.seconds+' с',
+        'Отдохни минуту. После сигнала попробуй сказать полную фразу без паузы на вдох.');
+      time.textContent = '01:00';
+    }
+    function tick() {
+      if (!dialog.open) return;
+      const elapsed = Math.max(0,Date.now()-started);
+      if (stage==='ready' && elapsed>=5000) {
+        enter('work','Работа',task.task,kind==='strength'
+          ? 'Сначала поставь гирю на пол. Затем нажми «Готово».' : 'Левая и правая вместе — одна пара. Закончи в своём темпе.');
+        time.textContent = '00:00';
+      } else if (stage==='work' && elapsed>=90000) finish(true);
+      else if (stage==='rest' && elapsed>=60000) {
+        onPhase();
+        dialog.close('complete');
+      } else time.textContent = clock(stage==='work' ? Math.floor(elapsed/1000) :
+        Math.ceil(((stage==='ready'?5000:60000)-elapsed)/1000));
+    }
+    function interrupt() {
+      if (dialog.open && ((stage!=='rest' && document.hidden) || location.hash!=='#check')) dialog.close('interrupted');
+    }
+    stop.onclick = ()=>finish(false);
+    cancel.onclick = ()=>dialog.close();
+    dialog.onclose = ()=>{
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',interrupt);
+      window.removeEventListener('hashchange',interrupt);
+      lock.close();
+      voice?.close();
+      const complete = dialog.returnValue==='complete';
+      if (complete) setTimeout(onRelease,500); // Let the end-of-rest signal finish.
+      else onRelease();
+      dialog.remove();
+      onResult(complete ? result : null,dialog.returnValue==='interrupted');
+    };
+    document.addEventListener('visibilitychange',interrupt);
+    window.addEventListener('hashchange',interrupt);
+    dialog.showModal();
+    lock.setActive(true);
+    onGesture(false);
+    enter('ready','Готовься',task.task,'Начинай после сигнала. Держи ровный темп.');
+    tick();
+    timer=setInterval(tick,100);
+  }
+
+  globalThis.RoundsPlayer = {open, measure, prime(plan) {
     if (globalThis.RoundsPlayback?.available) RoundsPlayback.prime(plan, voiceEnabled);
   }};
 })();

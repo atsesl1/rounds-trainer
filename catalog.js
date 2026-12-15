@@ -27,7 +27,7 @@ globalThis.RoundsCatalog = {
       refs:[['denisov','PDF с. 12–13, 49 · перемещения и бой с тенью']],
       slots:[
         {id:'march',work:120}, {id:'stance-rock',work:45,sets:2},
-        {id:'stance-slide',work:60,sets:2}, {id:'shadow-boxing',sets:2,rest:60}, {id:'loose-march'},
+        {id:'stance-slide',work:60,sets:2}, {id:'shadow-boxing',sets:3,rest:60}, {id:'loose-march'},
       ],
     },
     {
@@ -40,7 +40,7 @@ globalThis.RoundsCatalog = {
       slots:[
         {id:'cross-march',sets:1,work:120}, {id:'weight-shift',sets:1,work:60},
         {id:'turn-shift',sets:2}, {id:'lateral-shuffle',sets:2,work:60},
-        {id:'shadow-boxing',sets:2,rest:60}, {id:'loose-march'},
+        {id:'shadow-boxing',sets:3,rest:60}, {id:'loose-march'},
       ],
     },
     {
@@ -53,7 +53,7 @@ globalThis.RoundsCatalog = {
       slots:[
         {id:'march',work:120}, {id:'boxer-step',sets:2,work:45},
         {id:'stance-slide',work:120,sets:2,rest:60,pace:true},
-        {id:'side-step',sets:1,work:60}, {id:'shadow-boxing',sets:2,rest:60}, {id:'loose-march'},
+        {id:'side-step',sets:1,work:60}, {id:'shadow-boxing',sets:3,rest:60}, {id:'loose-march'},
       ],
     },
   ],

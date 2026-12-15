@@ -256,7 +256,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .month-row { display: grid; width: 100%; gap: 10px; grid-template-columns: 3.9rem minmax(0,1fr) auto; align-items: center; padding: 12px 0; text-align: start; font-size: .9375rem; line-height: 1.35 }
 .month-row + .month-row { border-top: 1px solid var(--line) }
 .month-row .dose { margin-top: 3px }
-.workout .next-lesson { grid-template-columns: minmax(0,1fr) auto; background: var(--tint); padding: 16px; border-radius: 14px; margin-block: 14px; font-size: inherit }
+.next-lesson.month-row { grid-template-columns: minmax(0,1fr) auto; background: var(--tint); padding: 16px; border-radius: 14px; margin-block: 14px; font-size: inherit }
 .next-lesson .dose { margin: 0 0 4px }
 .month-date { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums }
 .month-row .icon, .month-row[aria-current] strong { color: var(--accent) }
@@ -313,6 +313,37 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 @media (hover: hover) {
   button.day:not(:disabled,[aria-pressed="true"]):hover { background: var(--tint) }
   button.month-row:hover strong, .routine-head:hover strong, .month-week > summary:hover { text-decoration: underline; text-underline-offset: .18em }
+}
+
+/* Проверка нагрузки */
+.check-link { gap: 7px }
+.check-link + .text-btn { display: flex }
+.check-body { max-width: 34rem }
+.check-body > * + * { margin-top: 16px }
+.check-body .button { width: 100% }
+.check-body .choice { border: 0; padding: 6px 0 16px }
+.check-body .option-row { padding-block: 8px 12px }
+.check-body .fit-choices { grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); margin: 0; gap: 0 12px }
+.check-body .fit-choices label { padding: 6px 0 }
+.check-body .options-list + .options-list { margin-top: 10px }
+.check-body .options-list legend { margin-bottom: 4px }
+.check-body .options-list:last-of-type .fit-choices { grid-template-columns: repeat(2, minmax(0,1fr)) }
+.check-picker { display: flex; padding: 4px; background: var(--tint); border-radius: 15px }
+.check-picker button { min-width: 0; flex: 1; border-radius: 11px; min-height: 44px; font-weight: 650 }
+.check-picker button[aria-pressed=true] { background: var(--paper); color: var(--accent) }
+.check-history .dose { margin: 3px 0 }
+.check-history p + p { padding-top: 12px; border-top: 1px solid var(--line) }
+.check-screen { max-width: 32rem; margin-inline: auto; min-height: 100%; display: grid; grid-template-rows: 1fr auto; text-align: center;
+  padding: max(16px,env(safe-area-inset-top)) var(--inset) max(16px,env(safe-area-inset-bottom)) }
+.check-prompt { align-self: center; padding-bottom: 16px }
+.check-hint { color: var(--gong-muted); margin: 12px auto 0; max-width: 38ch }
+.check-player .player-controls { grid-template-columns: 1fr }
+.check-player .player-actions { min-height: 60px }
+.check-player .player-actions .player-primary { font-size: 1.375rem; border-radius: 15px }
+@media (orientation:landscape) and (max-height:450px) {
+  .check-screen { max-width: 54rem; grid-template: auto / 3fr 2fr; align-items: center; gap: 20px }
+  .check-prompt { padding-bottom: 0 }
+  .check-player .player-controls { grid-column: 2 }
 }
 
 /* Гонг */
