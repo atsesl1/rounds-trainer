@@ -143,8 +143,7 @@
     return strengthDose(item, history);
   }
 
-  // Only the daily program changes its starting dose. Never add a bonus on
-  // top of a diary increase or transfer the test to a pair of bells.
+  // Default starts and older capped checks. Measured goals take a separate path.
   function dailyDose(item, history, schedule, dose) {
     const ceiling = schedule.limits?.get(item.id);
     if (ceiling<dose.reps) {
@@ -155,7 +154,7 @@
       !!b.circuit===!!item.circuit && !!b.window===!!item.window));
     const target = last?.plan.blocks.find(b=>b.id===item.id);
     if (last && (difficult(last) || last.plan.reduced || target.sets!==item.sets)) return dose;
-    const extra = schedule.level==='build' && schedule.check.rounds.some(r=>r.id===item.id);
+    const extra = schedule.check?.version===2 && schedule.level==='build' && schedule.check.rounds.some(r=>r.id===item.id);
     const start = Math.min(item.max,item.min+Number(item.id!=='knee-pushup')+Number(extra),ceiling ?? item.max);
     if (dose.reps>=start || (last && last.results.find(r=>r.id===item.id)?.effort!=='easy')) return dose;
     const reps = target ? Math.min(start,target.reps+1) : start;
@@ -166,8 +165,14 @@
 
   function strengthBlock(item, known, byId, history, schedule) {
     let selected = item;
-    let dose = schedule ? programDose(item, history, schedule) : strengthDose(item, history);
-    if (schedule?.daily) dose = dailyDose(item,history,schedule,dose);
+    let dose;
+    if (item.target) {
+      const {goal,reason,increased} = item.target;
+      dose = {sets:item.sets, reps:schedule.reduced ? Math.min(item.min,goal) : goal, reason, increased};
+    } else {
+      dose = schedule ? programDose(item, history, schedule) : strengthDose(item, history);
+      if (schedule?.daily) dose = dailyDose(item,history,schedule,dose);
+    }
     let reason = dose.reason;
     if (dose.atLimit && known?.has(item.harder) && byId.has(item.harder)) {
       selected = byId.get(item.harder);
@@ -176,7 +181,8 @@
     }
     const sets = dose.sets;
     const rest = selected.rest || 0;
-    const work = selected.window || dose.reps * (selected.secondsPerRep || 4) * (selected.side ? 2 : 1);
+    // Leave room for the spoken name and count even for a single repetition.
+    const work = selected.window || Math.max(6, dose.reps * (selected.secondsPerRep || 4) * (selected.side ? 2 : 1));
     const block = {id: selected.id, sets, reps: dose.reps, work, rest, seconds: work * sets + rest * (sets - 1), reason};
     if (dose.increased) block.increased = true;
     if (dose.atLimit) block.limit = known && selected.harder
@@ -254,7 +260,12 @@
         else if (!previous) status = 'first';
         else {
           const change = effort[result.effort] - effort[previous.result.effort];
-          if (volume > previous.volume && change <= 0) status = 'more';
+          if (result.pairs && previous.result.pairs && volume===previous.volume) {
+            const total = pairs=>pairs.reduce((a,n)=>a+n,0);
+            current.pairChange = total(result.pairs)-total(previous.result.pairs);
+          }
+          if (current.pairChange) status = current.pairChange>0 && change<=0 ? 'more' : 'changed';
+          else if (volume > previous.volume && change <= 0) status = 'more';
           else if (volume === previous.volume && change < 0) status = 'easier';
           else if (volume === previous.volume && !change) status = 'steady';
           else status = 'changed';
@@ -281,10 +292,20 @@
     return previous?.plan.blocks.some(b => b.circuit && !completed(previous, b)) ? 1 : 2;
   }
 
-  function monthIds() {
+  function monthIds(state,asOf=todayKey()) {
     const {routines, monthBells, boxing} = globalThis.RoundsCatalog;
     const templates = [...boxing,...routines.filter(r=>monthBells.includes(r.id))];
-    return [...new Set(templates.flatMap(r=>r.slots.map(slot=>slot.id)))];
+    const ids = new Set(templates.flatMap(r=>r.slots.map(slot=>slot.id)));
+    if (state) {
+      const past = pastSessions(state,addDays(asOf,1));
+      const check = lastCheck(state,'strength',asOf,asOf,past);
+      const targets = measuredTargets(check,past,asOf,{});
+      for (const [slot,target] of targets) {
+        ids.delete(slot);
+        ids.add(target.id);
+      }
+    }
+    return [...ids];
   }
 
   // Starting or upgrading a program never replaces today's saved workout.
@@ -392,22 +413,94 @@
     const steady = c.kind==='boxing'
       ? c.rounds.every(r=>r.count>=30 && r.count>=c.rounds[0].count*0.9)
       : c.rounds.every((r,i)=>r.count>=globalThis.RoundsCatalog.items.find(item=>item.id===r.id).min &&
-          (i%2===0 || r.count>=c.rounds[i-1].count*0.9));
+          (i%2===0 || steadyPair(c.rounds[i-1],r)));
     return steady ? 'build' : 'base';
   }
 
-  function lastCheck(state,kind,date) {
-    return Array.isArray(state.checks) && state.checks.findLast(c=>validCheck(c) && c.kind===kind &&
-      c.date<=date && ordinal(date)-ordinal(c.date)<28);
+  function lastCheck(state,kind,date,asOf=date,past=[]) {
+    let latest;
+    for (const c of Array.isArray(state.checks) ? state.checks : []) {
+      if (c?.kind===kind && c.date<=date && c.date<=asOf && (!latest || c.date>=latest.date) && validCheck(c)) latest=c;
+    }
+    if (!latest) return;
+    if (ordinal(date)-ordinal(latest.date)<28) return latest;
+    // Continue an established exercise across months, never restart an old test after a break.
+    if (past.some(h=>h.kind===kind && ordinal(date)-ordinal(h.date)<28 &&
+      h.plan?.blocks.some(b=>b.testDate===latest.date))) return latest;
+  }
+
+  function steadyPair(first,second) {
+    return first.effort==='easy' && second.effort==='easy' && second.count>=first.count*0.9;
+  }
+
+  // The repeated test sets the first goal. Only later, comparable workouts can change it.
+  function measuredTargets(check,past,date,schedule) {
+    const targets = new Map();
+    if (!check || !timedCheck(check)) return targets;
+    const level = schedule.level || checkLevel(check);
+    if (level==='ease') return targets;
+    const box = check.kind==='boxing';
+    const {rounds} = check;
+    const slots = box ? ['shadow-boxing'] : ['deadlift','knee-pushup','bell-row'];
+    for (const [i,slot] of slots.entries()) {
+      const first=rounds[2*i], second=rounds[2*i+1];
+      const {id} = first;
+      const item = globalThis.RoundsCatalog.items.find(i=>i.id===id);
+      const circuit = !box && slot!=='bell-row';
+      const weakest = Math.min(...(box ? rounds : [first,second]).map(r=>r.count));
+      if (id!==slot && weakest<item.min) continue;
+      const percent = steadyPair(first,second) ? 50 : 40;
+      const max = box ? 4 : id==='pushup' ? 15 : item.max;
+      // Boxing steps 1–3 add time. Step 4 changes only the rhythm of footwork.
+      const start = box ? (level==='build' ? 3 : weakest>=20 && weakest>=first.count*0.8 ? 2 : 1)
+        : Math.min(max,Math.max(1,Math.round(weakest*percent/100)));
+      const history = past.filter(h=>h.plan?.daily && h.kind===check.kind &&
+        h.plan.blocks.some(b=>b.id===id && b.testDate===check.date));
+      const last = history.at(-1);
+      if (ordinal(date)-ordinal(check.date)>=28 && (!last || ordinal(date)-ordinal(last.date)>=28)) continue;
+      const previous = last?.plan.blocks.find(b=>b.id===id);
+      const result = last?.results.find(r=>r.id===id);
+      let goal = previous?.testGoal ?? start;
+      let reason = box ? 'В самом медленном раунде — '+pairCount(weakest)+'.'
+        : 'Для плана берём '+percent+'% от '+weakest+(weakest*percent/100>max ? '. Предел — '+max+'.' : '.');
+      let increased = false;
+      if (previous) {
+        const easy = h=>{
+          const b = h?.plan.blocks.find(b=>b.id===id);
+          const r = h?.results.find(r=>r.id===id);
+          return b && b.testGoal===goal && !h.plan.reduced && !difficult(h) &&
+            b.sets===(circuit?2:3) && r?.effort==='easy' && (!r.pairs || r.pairs.every(n=>n>=b.pairs));
+        };
+        if (!completed(last,previous)) {
+          const achieved = !box && result?.reps ? Math.min(goal,result.reps) : goal;
+          goal = Math.max(1,achieved-1);
+          reason = 'В прошлый раз было тяжело или не удалось закончить. Снижаем нагрузку.';
+        } else if (goal<max && !schedule.moved && !schedule.reduced && easy(last) && (circuit || easy(history.at(-2)))) {
+          goal++;
+          increased = true;
+          reason = box ? (goal===4 ? 'Два занятия дались легко. Добавлены смены темпа в шагах.' : 'Два занятия дались легко. Добавлено 30 секунд к каждому раунду.')
+            : circuit ? 'Оба круга дались легко. Добавлен один повтор за круг.' : 'Два занятия дались легко. Добавлен один повтор в каждом подходе.';
+        } else if (result.pairs?.some(n=>n<previous.pairs)) {
+          reason = 'В одном из раундов темп был ниже ориентира. Повтори нагрузку без прибавки.';
+        } else {
+          reason = goal===max ? 'Достигнута верхняя граница. Сохрани этот объём.'
+            : circuit ? 'Сохрани объём, пока оба круга не будут даваться легко.' : 'Для прибавки нужны два полностью выполненных лёгких занятия подряд.';
+        }
+      }
+      if (schedule.pause) goal = box ? 1 : Math.min(goal,item.min);
+      if (schedule.reduced) reason = 'Облегчённое занятие. Сохрани спокойный темп.';
+      targets.set(slot,{id,goal,reason,increased,weakest});
+    }
+    return targets;
   }
 
   // Apply the weaker set to the same movement only, until it has a new diary entry.
-  function strengthLimits(check, past) {
+  function strengthLimits(check, past, byId) {
     const limits = new Map();
     if (!check?.version) return limits;
     for (const r of check.rounds) {
       const logged = past.some(h=>h.kind==='strength' && (h.date>check.date || (!check.after && h.date===check.date)) &&
-        h.results.some(row=>row.id===r.id && row.sets>0));
+        h.results.some(row=>row.sets>0 && (row.id===r.id || (h.plan?.daily && byId.get(row.id)?.harder===r.id))));
       if (logged) continue;
       const limit = Math.max(0, r.count - Number(r.effort==='hard'));
       limits.set(r.id,Math.min(limits.get(r.id) ?? limit,limit));
@@ -424,8 +517,7 @@
     if (!last || last.sets<3) return 60;
     const easy = h=>h && !difficult(h) && !h.plan.reduced && shadow(h)?.sets===3 &&
       shadow(h).work===last.work && h.results.some(r=>r.id==='shadow-boxing' && r.effort==='easy');
-    const grow = !schedule.moved && easy(sessions.at(-1)) &&
-      (schedule.level==='build' || easy(sessions.at(-2)));
+    const grow = !schedule.moved && easy(sessions.at(-1)) && easy(sessions.at(-2));
     return Math.min(120,last.work+(grow ? 30 : 0));
   }
 
@@ -440,7 +532,7 @@
 
   const lighterNote = 'Ты выбрал «Хочу легче». Сегодня по одному подходу, кругу или раунду без прибавки повторов.';
 
-  function bookDay(state, date, past, byId, month) {
+  function bookDay(state, date, past, byId, month, asOf) {
     const day = month.days.find(d=>d.date===date);
     if (!day) {
       const next = month.days.find(d=>d.date>date && d.kind==='strength')?.date || month.end;
@@ -457,18 +549,23 @@
       (ahead<=1 && previous?.plan?.blocks.some(b=>!completed(previous,b)));
     const moved = day.due<date;
     const pause = ordinal(date)-ordinal(day.due)>=7;
-    const check = lastCheck(state,day.kind,date);
+    const check = lastCheck(state,day.kind,date,asOf,past);
     const level = checkLevel(check);
     const pending = check && (!previous || previous.date<check.date || (check.after && previous.date===check.date));
     const ease = pending && level==='ease' && !month.days.some(d=>d.kind===day.kind && !d.done && d.date<date);
-    const limits = box ? null : strengthLimits(check,past);
+    const limits = !box && check && ordinal(date)-ordinal(check.date)<28 ? strengthLimits(check,past,byId) : null;
     const slots = limits?.size ? globalThis.RoundsCatalog.routines.find(r=>r.id===day.id).slots : [];
-    const limited = slots.some(slot=>limits.get(slot.id)<byId.get(slot.id).min);
+    const limited = slots.some(({id})=>{
+      const variant = byId.get(id).harder;
+      return limits.get(id)<byId.get(id).min || (variant && limits.get(variant)<byId.get(variant).min);
+    });
     const reduced = !!(lighter || day.week===4 || tired || pause || ease || limited);
     const repeat = past.findLast(h=>h.plan?.month===state.month && h.plan.routine===day.id);
     const next = addDays(date,box ? 1 : 2);
-    const schedule = {next,reduced,repeat,moved,box,daily:true,level,check,limits};
-    if (box) schedule.shadow = shadowSeconds(past,state.month,schedule);
+    const schedule = {next,reduced,repeat,moved,box,daily:true,level,check,limits,pause};
+    schedule.targets = measuredTargets(check,past,date,schedule);
+    const shadow = schedule.targets.get('shadow-boxing');
+    if (box) schedule.shadow = shadow ? (reduced ? 60 : Math.min(120,30+30*shadow.goal)) : shadowSeconds(past,state.month,schedule);
     const card = buildRoutine(day.id,date,byId,past,schedule);
     const gains = card.blocks.filter(b=>b.increased).map(b=>byId.get(b.id).name.toLowerCase());
     let note = 'Запиши повторы и усилие. Сравним их при следующем выполнении этого комплекса.';
@@ -476,13 +573,14 @@
     else if (ease || limited) note = 'По результату проверки снижаем объём на это занятие. По одному подходу или раунду, без ускорений.';
     else if (day.week===4) note = 'Лёгкая неделя. Выполни по одному подходу или раунду в спокойном темпе.';
     else if (reduced) note = (tired ? 'В прошлый раз было тяжело или часть задания осталась незаконченной.' : 'После перерыва возвращаемся постепенно.') + ' Сегодня по одному подходу или раунду.';
+    else if (shadow) note = shadow.reason+' '+(shadow.goal===4 ? 'В приставных шагах меняй темп по сигналу.' :
+      'В бою с тенью держи ровный темп. Одна пара — движение левой и правой рукой.');
     else if (box) note = 'Бой с тенью — три раунда по '+schedule.shadow+' с без веса. '+
       (schedule.shadow===120 ? 'Это предел программы. Сохраняй ровный темп до конца третьего раунда.' :
-        level==='build' ? 'Проверка прошла легко. Для прибавки достаточно одной полной лёгкой тренировки с тремя раундами.' :
         'Для прибавки нужны две полные тренировки подряд, на которых бой с тенью дался легко.');
-    else if (gains.length) note = 'В прошлый раз эти упражнения дались легко. Добавлен один повтор за круг — '+gains.join(', ')+'.';
-    else if (level==='build' && card.blocks.some(b=>b.id==='deadlift' && b.reps===7) && check.rounds[0].id==='deadlift') note = 'Проверка с гирей показала запас. Выполни по 7 тяг одной гири 12 кг в каждом круге.';
+    else if (gains.length) note = 'Добавили по одному повтору '+(card.blocks.some(b=>b.circuit)?'за круг':'в каждом подходе')+' — '+gains.join(', ')+'.';
     else if (card.blocks.some(b=>b.circuit && b.sets===1)) note = 'В прошлый раз круг дался тяжело или остался незавершённым. Выполни один круг.';
+    else if (card.blocks.some(b=>b.testDate)) note = 'Вариант и объём взяты из твоей проверки и дневника. Запиши чистые повторы в каждом подходе и оцени усилие.';
     for (const {id} of slots) {
       if (limits.get(id)===0) note+=' Пропускаем упражнение «'+byId.get(id).name+'».';
     }
@@ -495,14 +593,21 @@
     const template = (schedule.box ? catalog.boxing : catalog.routines)?.find(r => r.id === routineId);
     if (!template) return null;
     const blocks = [];
+    const shadow = schedule.targets?.get('shadow-boxing');
     const rounds = template.circuit && (schedule.reduced ? 1 : circuitCount(past.findLast(h => h.plan?.routine === routineId)));
     for (const [index, slot] of template.slots.entries()) {
-      if (schedule.limits?.get(slot.id)===0) continue;
-      const base = byId.get(slot.id);
+      const target = schedule.targets?.get(slot.id);
+      const id = target?.id || slot.id;
+      if (schedule.limits?.get(id)===0) continue;
+      const base = byId.get(id);
       if (!base) return null;
-      const item = {...base, ...slot};
+      const item = {...base,...slot,id,target};
       if (rounds && index > 0) Object.assign(item, {circuit:true, sets:rounds, rest:0});
       if (schedule.box && slot.id==='shadow-boxing') item.work = schedule.shadow;
+      if (shadow && (id==='stance-slide' || id==='lateral-shuffle')) {
+        item.work = Math.min(item.work,schedule.shadow);
+        item.pace = shadow.goal===4;
+      }
       if (schedule.reduced) {
         item.sets = 1;
         if (schedule.box && item.group==='sport') {
@@ -511,6 +616,15 @@
         }
       }
       const block = item.group === 'strength' ? strengthBlock(item, null, byId, past, schedule) : timedBlock(item);
+      if (target) {
+        block.testDate = schedule.check.date;
+        block.testGoal = target.goal;
+        if (schedule.box) {
+          block.reason = target.reason;
+          // A pace guide, capped at one pair per two seconds. The test itself is uncapped.
+          if (!schedule.reduced) block.pairs = Math.max(1,Math.min(block.work/2,Math.round(target.weakest * 0.8 * block.work/120)));
+        }
+      }
       if (item.circuit) block.circuit = true;
       if (item.window) block.window = item.window;
       if (item.pace) block.pace = true;
@@ -523,7 +637,10 @@
       : 'В силовые дни дневник повторяет выбранный комплекс и учитывает результаты прошлых подходов.';
     if (rounds === 1) why = 'В прошлый раз часть круга далась тяжело или осталась незаконченной. Поэтому в плане один круг.';
     if (schedule.reduced) why = lighterNote;
-    return {date, kind: 'strength', routine: template.id, title: template.name, why, reduced:!!schedule.reduced,
+    let title = template.name;
+    if (routineId==='bell-circuit' && blocks.some(b=>b.id==='double-deadlift')) title='Круг с двумя гирями и гантелями';
+    if (routineId==='box-tempo' && !blocks.some(b=>b.pace)) title='Ровный шаг и бой с тенью';
+    return {date, kind: 'strength', routine: template.id, title, why, reduced:!!schedule.reduced,
       nextStrength: schedule.next, minutes: Math.ceil(seconds / 60), seconds, transition, blocks};
   }
 
@@ -554,10 +671,10 @@
     const byId = new Map(items.map(item => [item.id, item]));
     if (state.month && date>=state.month && !saved) {
       const month = monthSchedule(state,asOf);
-      if (date<month.end) return bookDay(state,date,past,byId,month);
+      if (date<month.end) return bookDay(state,date,past,byId,month,asOf);
       const length = month.days.length;
       const cycle = {...state,month:addDays(month.end,length*Math.floor((ordinal(date)-ordinal(month.end))/length))};
-      return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf,month.days[0].kind));
+      return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf,month.days[0].kind),asOf);
     }
     const schedule = routine(state, date, asOf, past);
     const {kind: planned, next, done, moved} = schedule;
@@ -681,6 +798,10 @@
     return spokenCount(n, 'секунда', 'секунды', 'секунд');
   }
 
+  function pairCount(n) {
+    return spokenCount(n,'пара','пары','пар');
+  }
+
   function sideInstruction(phase, item, seconds = phase?.seconds, cueChange = true) {
     if (phase?.kind !== 'work' || !item?.sideCues) return '';
     const {first, second, change} = item.sideCues;
@@ -688,7 +809,7 @@
     return cueChange ? change + ' ' + second : second;
   }
 
-  // Two 15-second changes of pace in a two-minute footwork round.
+  // One 15-second change per short footwork round, two in a two-minute round.
   const paceChanges = [
     {at:30, clip:'faster', text:'Чуть быстрее на 15 секунд'},
     {at:45, clip:'steady', text:'Спокойный шаг'},
@@ -717,6 +838,7 @@
       ? spokenCount(block.reps, 'повторение', 'повторения', 'повторений') + (item.side ? ' на каждую сторону' : '')
       : spokenTime(preparing ? block.work : seconds);
     if (block.window) dose += '. На подход ' + spokenTime(block.window);
+    if (block.pairs) dose += '. Ориентир — ' + pairCount(block.pairs);
     if (preparing) return 'Дальше — ' + item.name + '. ' + dose + '. На подготовку ' + spokenTime(seconds) + '.';
 
     const stage = phase.circuit ? 'Круг ' + phase.set + ' из ' + phase.sets
@@ -727,5 +849,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, paceChanges, paceInstruction};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction};
 })();

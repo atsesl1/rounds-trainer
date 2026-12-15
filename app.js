@@ -49,6 +49,8 @@
     if (!row || !byId.has(row.id) || !inRange(row.sets,0,20) || !inRange(row.reps,0,200) ||
         typeof row.effort!=='string' || !Object.hasOwn(efforts,row.effort)) return false;
     if (row.work!==undefined && !inRange(row.work,1,1800)) return false;
+    if (row.pairs!==undefined && (row.id!=='shadow-boxing' || !Array.isArray(row.pairs) ||
+        row.pairs.length!==row.sets || !row.pairs.every(n=>Number.isSafeInteger(n) && n>=0))) return false;
     if (row.perSet!==undefined && (!Array.isArray(row.perSet) || row.perSet.length!==row.sets ||
         !row.perSet.every(n=>inRange(n,1,200)) || (row.sets && Math.min(...row.perSet)!==row.reps))) return false;
     return row.sets && byId.get(row.id).group==='strength' ? row.reps>0 : row.reps===0;
@@ -72,6 +74,9 @@
         p.blocks.length!==ids.size) return false;
     return p.blocks.every(b=>b && ids.delete(b.id) && inRange(b.sets,1,20) && inRange(b.reps,0,200) &&
       inRange(b.work,1,1800) && inRange(b.rest,0,1800) && inRange(b.seconds,1,1800) &&
+      (b.pairs===undefined || (b.id==='shadow-boxing' && inRange(b.pairs,1,60))) &&
+      ((b.testDate===undefined && b.testGoal===undefined) || (validKey(b.testDate) && b.testDate<=p.date &&
+        inRange(b.testGoal,1,b.id==='shadow-boxing'?4:b.id==='pushup'?15:byId.get(b.id).max))) &&
       ['pace','circuit','relax','increased'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
       (!b.circuit || b.sets<=2) && (b.window===undefined || b.window===b.work) &&
       typeof b.reason==='string' && (b.limit===undefined || typeof b.limit==='string'));
@@ -120,7 +125,8 @@
       return b.window ? reps+' за '+length(b.window) : b.sets+' × '+reps;
     }
     const time=length(b.work || item.work || b.seconds);
-    if (item.group==='sport') return b.sets+' '+plural(b.sets,'раунд','раунда','раундов')+' по '+time;
+    if (item.group==='sport') return b.sets+' '+plural(b.sets,'раунд','раунда','раундов')+' по '+time+
+      (Array.isArray(b.pairs)?' · Пары по раундам — '+b.pairs.join(' / '):b.pairs?' · Ориентир на раунд — '+M.pairCount(b.pairs):'');
     return b.sets===1 ? time : b.sets+' × '+time;
   }
   let planDemo = null;
@@ -172,7 +178,9 @@
     const previous = prev ? '<p><strong>В прошлый раз, '+pretty(prev.date)+'.</strong> '+esc(resultDose(prev.result,item))+' · '+efforts[prev.result.effort]+'.</p>' : '';
     const source = item.refs ? references(item.refs) : '<a href="'+esc(item.demo)+'" target="_blank" rel="noopener noreferrer">Источник с демонстрацией<span class="sr-only"> в новой вкладке</span></a>';
     const count = (b.circuit || b.sets===1 ? '' : b.sets+' × ')+(b.reps?b.reps+' повт.':clock(b.work));
-    const extra = [item.side?'На сторону':'', b.window?'за '+length(b.window/(item.side?2:1)):'', b.relax?'Расслабление':''].filter(Boolean).join(' ');
+    const extra = [item.side?'На сторону':'', b.window?'за '+length(b.window/(item.side?2:1)):'', b.relax?'Расслабление':'',
+      b.pairs?'Ориентир · '+M.pairCount(b.pairs)+' за раунд':'', b.pace?'Смена темпа по сигналу':'',
+      b.testDate && b.reps?(b.increased?'На 1 повтор больше':'По проверке от '+shortDate(b.testDate)):''].filter(Boolean).join(' ');
     return '<div class="exercise-card"><button type="button" class="block-row" data-demo="'+esc(item.id)+'" aria-expanded="false" aria-label="Показать технику · '+esc(item.name)+' · '+esc(count+' '+extra)+'">'
       + '<span class="row-index">'+String(index+1).padStart(2,'0')+'</span><span class="block-title">'+esc(item.name)+(extra?'<small>'+esc(cap(extra))+'</small>':'')+'</span>'
       + '<span class="row-dose">'+esc(count)+'</span><span class="row-play">'+icon('play','demo-play')+icon('down','demo-collapse')+'</span></button>'
@@ -259,8 +267,8 @@
       +'<p>Один день — бокс без веса, следующий — гири. Если нужен отдых, пропусти день. Занятие без записи перенесётся.</p>'
       +(active?weeks:form)
       +'<details class="sources"><summary>Как меняется нагрузка '+icon('down')+'</summary>'
-      +'<p>Начни с трёх раундов боя с тенью по минуте. После двух полных занятий подряд с лёгким боем с тенью каждый раунд вырастет на 30 секунд, максимум до двух минут. Если проверка покажет запас, хватит одного такого занятия.</p>'
-      +'<p>С гирями записывай повторы и усилие. После двух полных кругов без отметок «Тяжело» к лёгким упражнениям можно добавить по одному повтору за круг в пределах диапазона.</p>'
+      +'<p>Без проверки бой с тенью начинается с трёх раундов по минуте. После теста в плане будет по 60, 90 или 120 секунд с ориентиром по числу пар. Два полных лёгких занятия подряд добавят по 30 секунд. На двух минутах следующий шаг — смена темпа в приставных шагах.</p>'
+      +'<p>Силовой тест задаёт вариант тяги с пола и отжиманий. Для каждого проверенного движения берём 40–50% меньшего результата. Два полных круга с лёгким усилием дают ещё один повтор за круг. Для тяги к животу нужны два полных лёгких занятия.</p>'
       +'<p>После тяжёлого или неполного занятия снижаем объём. На четвёртой неделе оставляем по одному подходу или раунду.</p>'
       +'<p>Из пособий взяты упражнения, методы и принципы самоконтроля. Ежедневное чередование и правила прибавки выбраны для «Раундов».</p>'+references(C.monthRefs)+'</details>'
       +(active?'':weeks)+'<p class="subtle">После 28 занятий начнётся новый цикл. Результаты останутся в дневнике.</p>'
@@ -328,6 +336,7 @@
       const lesson=M.plan(s,nextDate);
       return '<section class="workout"><p class="dateline">'+date+'</p><h1>День проверки</h1><p>'+M.checks[entry.kind].task+' · '+levelNames[M.checkLevel(entry)]+'</p>'+
         '<p class="plan-note">Проверка записана. Занятие по программе осталось в расписании.</p>'+
+        reportButton(entry)+
         '<button type="button" class="month-row next-lesson" data-open-date="'+nextDate+'"><span><span class="dose">'+pretty(nextDate)+' · '+dayType(lesson)+'</span><strong>'+esc(lesson.title)+'</strong></span>'+icon('right')+'</button>'+
         '<button type="button" class="text-btn" data-action="history">В дневник '+icon('right')+'</button></section>'+weekPanel(s);
     }
@@ -353,7 +362,7 @@
     if (canStart) {
       RoundsPlayer.prime(p);
       const unseen = p.blocks.filter(b=>!s.known.includes(b.id));
-      const familiar = unseen.length ? '<label class="choice day-confirm"><input type="checkbox" required id="day-familiar"><span>Мне знакомы эти движения'+(unseen.some(b=>b.id==='pair-squat')?', включая присед с двумя гирями по 12 кг':'')+'</span></label>' : '';
+      const familiar = unseen.length ? '<label class="choice day-confirm"><input type="checkbox" required id="day-familiar"><span>Мне знакомы эти движения'+(unseen.some(b=>b.id==='pair-squat')?', включая присед с двумя гирями по 12 кг':unseen.some(b=>b.id==='double-deadlift')?', включая тягу двух гирь по 12 кг':'')+'</span></label>' : '';
       actions = '<div class="start-bar">'+familiar+'<button type="button" class="button" data-action="start">'+icon('play')+'Начать тренировку</button></div>'
         +'<button type="button" class="text-btn" data-action="record">Записать результат '+icon('right')+'</button>';
     } else if (logged) {
@@ -397,7 +406,8 @@
     let change;
     if (status==='more') {
       const gain = current.volume-previous.volume;
-      change = current.block.reps ? 'На '+gain+' '+plural(gain,'повтор','повтора','повторов')+' больше'+(item.side?' на сторону':'')
+      change = current.pairChange ? '+'+M.pairCount(current.pairChange)+' за то же время'
+        : current.block.reps ? 'На '+gain+' '+plural(gain,'повтор','повтора','повторов')+' больше'+(item.side?' на сторону':'')
         : 'На '+length(gain)+' дольше за все раунды';
     } else if (status==='hard') {
       change = previous?.result.effort==='hard' ? 'Дважды тяжело. Попробуй меньший объём.' : 'Было тяжело. Пока без прибавки.';
@@ -446,7 +456,7 @@
       +detail('Как подошли комплексы',routines,routineSummary)
       +'<details class="sources"><summary>Как считаем прогресс '+icon('down')+'</summary>'
       +'<p class="subtle">Сравниваем последний результат с предыдущим выполненным заданием в том же комплексе, с тем же числом подходов и отдыхом. Прошлая запись может быть старше четырёх недель.</p>'
-      +'<p class="subtle">Считаем повторы или время. Отмечаем, если сделал больше без роста усилия или тот же объём дался легче. Разминку и разгрузку в сравнение не включаем.</p>'
+      +'<p class="subtle">Считаем повторы или время. При равной длительности сравниваем и число пар, если ты записал их оба раза. Отмечаем, если сделал больше без роста усилия или тот же объём дался легче. Разминку и разгрузку в сравнение не включаем.</p>'
       +'<p class="subtle">Выделяем комплекс, если ты выбрал «Подходит» хотя бы дважды, включая последний раз, без других оценок за период. При этом на каждом занятии нужно выполнить все основные упражнения без отметок «Тяжело».</p></details>'
       +copyControls()+'</section>';
   }
@@ -521,7 +531,11 @@
     const rows = measurements().reverse();
     if (!rows.length) return '';
     return '<details class="sources check-history"><summary>Проверки нагрузки · '+rows.length+icon('down')+'</summary>'+
-      rows.map(c=>'<p><strong>'+shortDate(c.date)+'</strong><span class="dose">'+esc(checkSummary(c))+'</span></p>').join('')+'</details>';
+      rows.map(c=>'<p><strong>'+shortDate(c.date)+'</strong><span class="dose">'+esc(checkSummary(c))+'</span>'+reportButton(c)+'</p>').join('')+'</details>';
+  }
+  function reportButton(c) {
+    if (!state?.month || !M.timedCheck(c) || M.lastCheck(state,c.kind,localToday())!==c) return '';
+    return '<button type="button" class="text-btn" data-report="'+c.kind+'">Как изменился план '+icon('right')+'</button>';
   }
   function checkLink(kind) {
     return state && state.month ? '<button type="button" class="text-btn check-link" data-check="'+kind+'">'+icon('clock')+'Проверить нагрузку '+icon('right')+'</button>' : '';
@@ -557,36 +571,52 @@
 
   function checkReport(c,month) {
     const box = c.kind==='boxing', level=M.checkLevel(c);
-    const previous = measurements().slice(0,-1).findLast(old=>M.timedCheck(old) && old.kind===c.kind && old.quality==='clean' && c.quality==='clean' &&
-      old.rounds.length===c.rounds.length && old.rounds.every((r,i)=>r.id===c.rounds[i].id));
+    const previous = measurements().findLast(old=>old.date<c.date && M.timedCheck(old) && old.kind===c.kind &&
+      old.quality==='clean' && c.quality==='clean' && old.rounds.length===c.rounds.length && old.rounds.every((r,i)=>r.id===c.rounds[i].id));
+    // Use real upcoming lessons, including a taper or a new month, for both the dates and the dose.
+    const plans = [];
+    for (let i=0; i<10; i++) {
+      const plan = M.plan(state,M.addDays(nextLesson(month),i));
+      if (plan.kind!==c.kind) continue;
+      plans.push(plan);
+      if (box || (plans.some(p=>p.routine==='bell-circuit') && plans.some(p=>p.routine==='bell-sets'))) break;
+    }
     const series = (rows,key)=>rows.map(r=>key==='count'?r.count:(box?efforts:reserve)[r.effort]).join(' → ');
     const rows = c.rounds.map((r,i)=>{
       if (box?i>0:i%2) return '';
       const slice = log=>log.rounds.slice(i,i+(box?3:2));
       const current=slice(c), first=current[0].count, last=current.at(-1).count;
-      const delta=current.length<2 || c.quality==='short' || !first ? '' : box
-        ? 'Темп третьего раунда — '+Math.round(100*last/first)+'% от первого.'
-        : 'Во втором подходе — '+Math.round(100*last/first)+'% от первого.';
-      return '<div class="check-line"><strong>'+esc(byId.get(r.id).name)+'</strong>'+
-        '<p>'+(box?'Пары':c.quality==='short'?'Чистые повторы':'Чистые повторы за 45 с')+' · '+series(current,'count')+'</p>'+
+      const retained=current.length<2 || c.quality==='short' || !first ? '' : Math.round(100*last/first)+'%';
+      const routine = r.id==='bell-row' ? 'bell-sets' : 'bell-circuit';
+      const plan = box ? plans[0] : plans.find(p=>p.routine===routine);
+      const target = plan?.blocks.find(b=>b.id===r.id || byId.get(b.id).harder===r.id);
+      let goal = '<p>Пока пропустим это движение.</p>';
+      if (target) {
+        const name = target.id===r.id ? '' : byId.get(target.id).name+' · ';
+        const volume = target.circuit
+          ? target.sets+' '+plural(target.sets,'круг','круга','кругов')+' по '+target.reps+' повт.'
+          : dose(byId.get(target.id),target);
+        goal = '<button type="button" class="text-btn check-goal" data-open-date="'+plan.date+'"><span class="sr-only">Открыть занятие · '+esc(byId.get(target.id).name)+' · </span>'+
+          '<span>'+shortDate(plan.date)+' · '+esc(name+volume)+'</span>'+icon('right')+'</button>'+
+          (plan.reduced?'<p class="subtle">Облегчённое занятие</p>':target.testDate && !box?'<p class="subtle">'+esc(target.reason)+'</p>':'');
+      }
+      return '<div class="check-line"><strong>'+esc(byId.get(r.id).name)+'</strong>'+goal+
+        '<p>'+(box?'Пары':c.quality==='short'?'Чистые повторы':'За 45 с')+' · '+series(current,'count')+
+        (!box && retained?' повт. · '+retained+' от первого':'')+'</p>'+
         (c.quality==='short'?'<p class="subtle">Время · '+current.map(r=>clock(r.seconds)).join(' → ')+'</p>':'')+
         '<p class="subtle">'+(box?'Усилие':'В запасе')+' · '+series(current,'effort')+'</p>'+
-        (delta?'<p class="subtle">'+delta+'</p>':'')+
+        (box && retained?'<p class="subtle">Темп третьего раунда — '+retained+' от первого.</p>':'')+
         (previous?'<p class="subtle">Прошлый тест · '+shortDate(previous.date)+' · '+series(slice(previous),'count')+
           (box?' пар · усилие ':' повт. · запас ')+series(slice(previous),'effort')+'</p>':'')+'</div>';
     }).join('');
     const reason = level==='ease' ? 'Ближайшее занятие этого вида станет легче. Если ещё не восстановился, отдохни.' :
-      level==='base' ? 'План продолжит меняться по дневнику. '+(previous?'Ниже — сравнение с прошлым тестом в тех же условиях.':'Для сравнения в следующий раз выбери те же упражнения и вес.') :
-      box ? 'Темп удержан. Для прибавки в 30 секунд хватит одного полного лёгкого занятия с тремя раундами. Предел — 2 минуты за раунд.' :
-      'В знакомых упражнениях из теста стартовая цель может вырасти на один повтор. Вес и вариант движения сохраняются.';
-    const date=month.days.find(d=>!d.done && d.kind===c.kind)?.date || month.end;
-    const first=M.plan(state,date);
-    const next=first.kind===c.kind?first:M.plan(state,M.addDays(date,1));
-    const target=next.blocks.find(b=>c.rounds.some(r=>r.id===b.id)) || next.blocks.find(b=>b.reps);
+      box ? 'Ориентир — 80% темпа самого медленного раунда, до одной пары за две секунды. Сохраняй технику, даже если выйдет меньше.' :
+      'Для каждого движения взяли меньший результат из двух подходов.';
+    const next = plans[0];
     return '<section class="check-body"><h2>'+levelNames[level]+'</h2><p>'+reason+'</p><div>'+rows+'</div>'+
       '<p class="subtle">'+qualities[c.quality]+(c.quality==='short'?'':c.recovered?' · Дыхание восстановилось':' · Нужно больше отдыха')+'</p>'+
-      (target?'<button type="button" class="month-row next-lesson" data-open-date="'+next.date+'"><span><span class="dose">Ближайшее занятие · '+pretty(next.date)+'</span><strong>'+
-        esc(next.title)+'</strong><span class="dose">'+esc(byId.get(target.id).name)+' · '+esc(dose(byId.get(target.id),target))+'</span></span>'+icon('right')+'</button>':'')+
+      (next?'<button type="button" class="month-row next-lesson" data-open-date="'+next.date+'"><span><span class="dose">Ближайшее занятие · '+pretty(next.date)+'</span><strong>'+
+        esc(next.title)+'</strong><span class="dose">'+length(next.seconds)+'</span></span>'+icon('right')+'</button>':'')+
       '<button class="button" type="button" data-action="today">К плану на сегодня</button>'+
       '<button class="text-btn" type="button" data-action="history">В дневник '+icon('right')+'</button></section>';
   }
@@ -612,8 +642,10 @@
       '<label class="field">Отжимания<select name="press"><option value="knees">С колен</option><option value="full">От пола</option></select></label></div>';
     const instructions = box?'Двигайся в ровном разговорном темпе. Одна пара — движение левой и правой рукой. В новом раунде начинай счёт с нуля. Отдых — 1 минута.':
       'Лимита повторов нет. Считай только полные движения с одинаковой амплитудой, которые успел закончить до сигнала. На отдыхе запиши результат. Между подходами — 2 минуты.';
-    const rule = box?'Для ускоренной прибавки нужны три лёгких раунда, от 30 пар в каждом. Во втором и третьем сохрани не менее 90% числа пар первого.':
-      'Для прибавки нужны шесть полных подходов с запасом от четырёх повторов. В каждом упражнении учитываем нижнюю границу его рабочего диапазона и проверяем, сохранил ли ты во втором подходе хотя бы 90% повторов первого. Сравниваем только одинаковые варианты и вес.';
+    const rule = box?'Три лёгких раунда от 30 пар с сохранением хотя бы 90% темпа первого дают 3 раунда по 2 минуты. От 20 пар и 80% — по 90 секунд. Если хотя бы в одном раунде меньше, начнём с минуты.</p>'+
+      '<p>Ориентир на раунд — 80% темпа самого медленного раунда с округлением, максимум одна пара за две секунды. После двух полных лёгких занятий прибавим по 30 секунд. На двух минутах добавим смену темпа в шагах.':
+      'Для каждого движения берём меньший результат. Если в обоих подходах оставалось 4 повтора или больше и во втором сохранилось хотя бы 90% повторов первого, берём 50%. В остальных полных подходах с запасом — 40%. Округляем до целого, минимум один повтор.</p>'+
+      '<p>Отжимания от пола и тягу двух гирь оставим в плане, если в обоих подходах есть хотя бы 4 чистых повтора. Иначе начнём с колен или с одной гири. Предел за подход — 15 повторов от пола, 8 в тяге двух гирь и 10 для остальных движений теста.';
     const done = state.history.some(h=>h.date===localToday()) || measurements().some(c=>c.version && c.date===localToday());
     return heading+'<form id="check-start" class="check-body" data-kind="'+kind+'"><div class="check-picker" role="group" aria-label="Вид нагрузки">'+picker+'</div>'+
       '<div class="section-line"><h2>'+task.task+'</h2><span class="dose">'+(box?'9 мин 05 с':'15 мин 35 с')+'</span></div>'+
@@ -622,11 +654,11 @@
       '<p class="subtle">'+(!box?'Двигайся плавно. Две гири выбирай, только если уже работал с этим весом. ':'')+(done?'':'Выдели отдельный день. Занятие перенесётся. ')+'При боли, головокружении или потере контроля остановись. Оставь экран открытым.</p>'+
       '<label class="choice"><input type="checkbox" required>Я размялся 5–10 минут, знаю движения и хорошо себя чувствую</label>'+
       '<button class="button" type="submit">Начать проверку</button>'+
-      (previous?'<p class="subtle">Прошлый тест · '+shortDate(previous.date)+' · '+levelNames[M.checkLevel(previous)]+'</p>':'')+
+      (previous?'<p class="subtle">Прошлый тест · '+shortDate(previous.date)+' · '+levelNames[M.checkLevel(previous)]+'</p>'+reportButton(previous):'')+
       '<details class="sources"><summary>Как это меняет план '+icon('down')+'</summary>'+
       '<p>'+rule+' Это ориентиры приложения. Не гонись за цифрами. На отдыхе запиши результат, в конце оцени технику и дыхание.</p>'+
       (!box?'<p>Если запишешь 0 повторов или выберешь запас «0–1», тест завершится после отдыха. Выполненную часть можно сохранить.</p>':'')+
-      '<p>Если пришлось остановиться, было тяжело, сбилась техника или дыхание не восстановилось, ближайшее занятие этого вида станет легче. Проверку учитываем до 28 дней. Предельную силу и общую физическую форму тест не определяет.</p>'+
+      '<p>Если пришлось остановиться, было тяжело, сбилась техника или дыхание не восстановилось, ближайшее занятие этого вида станет легче. На старт даём 28 дней. Дальше учитываем записи в дневнике. Предельную силу и общую физическую форму тест не определяет.</p>'+
       '<p>Из пособий взяли принцип повторных усилий и сравнения темпа. Длительность, упражнения и условия прибавки выбраны для дома.</p>'+
       (box?'<a href="https://www.cdc.gov/physical-activity-basics/measuring/" target="_blank" rel="noopener noreferrer">CDC · Как оценить интенсивность по речи</a>':
         '<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/" target="_blank" rel="noopener noreferrer">ACSM · Силовые занятия и запас повторов</a>')+
@@ -734,7 +766,9 @@
       const setsLabel = b.circuit ? 'Кругов' : i.group==='sport' ? 'Раундов' : 'Подходов';
       const unit = b.circuit ? 'Секунд за круг' : i.group==='sport' ? 'Секунд в раунде' : 'Секунд в подходе';
       const countsLabel = b.circuit ? 'Повторы по кругам' : 'Повторы по подходам'+(i.side?' на сторону':'');
-      return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend><p class="subtle">'+esc(i.load)+' · В плане: '+esc(dose(i,b))+'</p>'+(last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+': '+esc(resultDose(last.result,i))+', '+efforts[last.result.effort].toLowerCase()+'.</p>':'')+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label><label class="field">'+(strength?countsLabel:unit)+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label><label class="field">Усилие<select name="effort" required><option value="">Как далось?</option>'+Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label></div>'+(strength?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех '+(b.circuit?'кругов':'подходов')+' или повторы через запятую.</p>':'')+'</fieldset>';
+      const pairs = b.pairs ? '<label class="field">Пары по раундам · необязательно<input name="pairs" type="text" aria-describedby="pairs-hint"></label>'+
+        '<p class="subtle input-hint" id="pairs-hint">Укажи одно число для всех раундов или через запятую для каждого. Если темп был ниже ориентира, пока сохраним нагрузку.</p>' : '';
+      return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend><p class="subtle">'+esc(i.load)+' · В плане: '+esc(dose(i,b))+'</p>'+(last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+': '+esc(resultDose(last.result,i))+', '+efforts[last.result.effort].toLowerCase()+'.</p>':'')+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label><label class="field">'+(strength?countsLabel:unit)+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label><label class="field">Усилие<select name="effort" required><option value="">Как далось?</option>'+Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select></label></div>'+(strength?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех '+(b.circuit?'кругов':'подходов')+' или повторы через запятую.</p>':'')+pairs+'</fieldset>';
     }).join('')+'<fieldset class="options-list workout-fit"><legend>Как тебе занятие?</legend>'
       +'<p class="subtle" id="fit-hint">Можно пропустить. Если выберешь «Хочу легче», облегчим следующее занятие.</p>'
       +'<div class="fit-choices">'+Object.entries({...fits,'':'Без оценки'}).map(([v,n])=>'<label><input type="radio" name="fit" value="'+v+'" '+(v?'':'checked')+' aria-describedby="fit-hint">'+n+'</label>').join('')+'</div>'
@@ -812,6 +846,12 @@
       return;
     }
     const a=button.dataset.action;
+    if (button.dataset.report) {
+      checked=M.lastCheck(state,button.dataset.report,localToday());
+      attempt=null;
+      go('check');
+      return;
+    }
     if (button.dataset.check) {
       checkKind=Object.hasOwn(M.checks,button.dataset.check) ? button.dataset.check : null;
       attempt=checked=null;
@@ -877,7 +917,7 @@
     if(e.target.name==='sets') {
       const row=e.target.closest('.result-row');
       if(!row) return;
-      row.querySelectorAll('[name="counts"],[name="work"],[name="effort"]').forEach(el=>{el.disabled=e.target.value==='0';});
+      row.querySelectorAll('[name="counts"],[name="work"],[name="pairs"],[name="effort"]').forEach(el=>{el.disabled=e.target.value==='0';});
     }
   });
   function formError(id,message,field) {
@@ -945,7 +985,7 @@
       const known=new FormData(form).getAll('known').filter(id=>byId.has(id));
       const auto=location.hash==='#auto';
       const active=currentMonth(state);
-      const stop=auto || (active && M.monthIds().some(id=>state.known.includes(id) && !known.includes(id)));
+      const stop=auto || (active && M.monthIds(state).some(id=>state.known.includes(id) && !known.includes(id)));
       const group=missingGroup(known);
       if ((!active || stop) && group) {
         const errors={strength:'Выбери хотя бы одно знакомое силовое упражнение.',sport:'Выбери хотя бы один спортивный раунд без веса.',warmup:'Выбери знакомое движение для разминки.'};
@@ -977,7 +1017,16 @@
       }else{
         const work=Number(row.elements.work.value);
         if(!Number.isInteger(work)||work<1||work>1800) return formError('result-error','Укажи время работы в секундах от 1 до 1800.',row.elements.work);
-        results.push({id,sets,reps:0,work,effort});
+        const result = {id,sets,reps:0,work,effort};
+        const input = row.elements.pairs;
+        if (input?.value.trim()) {
+          const parts = input.value.trim().split(/[,;\s]+/);
+          if (![1,sets].includes(parts.length) || !parts.every(n=>/^\d+$/.test(n) && Number.isSafeInteger(Number(n)))) {
+            return formError('result-error','Укажи целое число пар для всех раундов или по числу на каждый раунд.',input);
+          }
+          result.pairs = parts.length===1 ? Array(sets).fill(Number(parts[0])) : parts.map(Number);
+        }
+        results.push(result);
       }
     }
     if(!results.some(r=>r.sets)) return formError('result-error','Запиши хотя бы один выполненный подход.',form.querySelector('[name="sets"]'));

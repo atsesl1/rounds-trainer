@@ -28,6 +28,7 @@
     if (phase.kind === 'rest') return ['rest', 'time:' + phase.seconds];
     const name = 'name:' + item.id;
     const dose = block.reps ? ['reps:' + block.reps] : ['time:' + block.work];
+    if (block.pairs) dose.push('target','pairs:' + block.pairs);
     if (item.side && block.reps) dose.push('per-side');
     if (block.window) dose.push('time:' + block.window);
     if (phase.kind === 'transition') return ['next', name, ...dose, 'prepare', 'time:' + phase.seconds];
@@ -65,6 +66,7 @@
       }
       if (phase.pace) {
         for (const {at:offset, clip} of model.paceChanges) {
+          if (offset >= phase.seconds) break;
           cues.push({at:at + offset, clips:clip === 'faster' ? [clip, 'time:15'] : [clip]});
         }
       }

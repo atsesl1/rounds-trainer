@@ -175,7 +175,7 @@
       exercise.textContent = item.name;
       const reps = block.reps ? block.reps + ' повт.' + (item.side ? ' на сторону' : '') + ' · ' : '';
       const upcoming = !working && after?.kind==='work' && phase.kind!=='work' ? label(after)+' · ' : '';
-      dose.textContent = upcoming + reps + item.load;
+      dose.textContent = upcoming + reps + (block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs)+' · ' : '') + item.load;
       next.hidden = !working;
       next.querySelector('strong').textContent = !after ? 'Завершение тренировки'
         : after.id !== phase.id ? items.get(after.id).name : label(after);
