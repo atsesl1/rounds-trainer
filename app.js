@@ -69,16 +69,18 @@
         (p.daily!==undefined && typeof p.daily!=='boolean') ||
         (p.number!==undefined && !inRange(p.number,1,p.daily?28:8)) ||
         (p.reduced!==undefined && typeof p.reduced!=='boolean') ||
+        (p.restart!==undefined && typeof p.restart!=='boolean') ||
         typeof p.title!=='string' || typeof p.why!=='string' || !inRange(p.minutes,0,30) ||
         !inRange(p.seconds,0,1800) || !inRange(p.transition,0,1800) || !Array.isArray(p.blocks) ||
         p.blocks.length!==ids.size) return false;
     return p.blocks.every(b=>b && ids.delete(b.id) && inRange(b.sets,1,20) && inRange(b.reps,0,200) &&
       inRange(b.work,1,1800) && inRange(b.rest,0,1800) && inRange(b.seconds,1,1800) &&
       (b.pairs===undefined || (b.id==='shadow-boxing' && inRange(b.pairs,1,60))) &&
+      (b.boxStep===undefined || (b.id==='shadow-boxing' && inRange(b.boxStep,1,M.maxBoxStep))) &&
       ((b.testDate===undefined && b.testGoal===undefined) || (validKey(b.testDate) && b.testDate<=p.date &&
-        inRange(b.testGoal,1,b.id==='shadow-boxing'?4:b.id==='pushup'?15:byId.get(b.id).max))) &&
-      ['pace','circuit','relax','increased'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
-      (!b.circuit || b.sets<=2) && (b.window===undefined || b.window===b.work) &&
+        inRange(b.testGoal,1,b.id==='shadow-boxing'?M.maxBoxStep:b.id==='pushup'?15:byId.get(b.id).max))) &&
+      ['pace','circuit','relax','increased','addedSet'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
+      (!b.circuit || b.sets<=(p.daily?4:2)) && (b.window===undefined || b.window===b.work) &&
       typeof b.reason==='string' && (b.limit===undefined || typeof b.limit==='string'));
   }
   function read() {
@@ -118,11 +120,11 @@
     return refs.map(([book, pages]) => '<p class="subtle">'+esc(C.books[book])+' · '+esc(pages)+'</p>').join('');
   }
   function dose(item,b) {
-    if (b.circuit) return (b.reps ? b.reps+' повт.' : length(b.work))+' за круг';
+    if (b.circuit) return b.sets+' '+plural(b.sets,'круг','круга','кругов')+' по '+(b.reps ? b.reps+' повт.' : length(b.work));
     if (item.group==='strength') {
       const reps = b.reps+' повт.'+(item.side?' на сторону':'');
-      if (b.window && item.side) return b.reps+' повт. за '+length(b.window/2)+' на каждую сторону';
-      return b.window ? reps+' за '+length(b.window) : b.sets+' × '+reps;
+      if (b.window) return (b.sets>1?b.sets+' × ':'')+b.reps+' повт. за '+length(b.window/(item.side?2:1))+(item.side?' на каждую сторону':'');
+      return b.sets+' × '+reps;
     }
     const time=length(b.work || item.work || b.seconds);
     if (item.group==='sport') return b.sets+' '+plural(b.sets,'раунд','раунда','раундов')+' по '+time+
@@ -179,8 +181,10 @@
     const source = item.refs ? references(item.refs) : '<a href="'+esc(item.demo)+'" target="_blank" rel="noopener noreferrer">Источник с демонстрацией<span class="sr-only"> в новой вкладке</span></a>';
     const count = (b.circuit || b.sets===1 ? '' : b.sets+' × ')+(b.reps?b.reps+' повт.':clock(b.work));
     const extra = [item.side?'На сторону':'', b.window?'за '+length(b.window/(item.side?2:1)):'', b.relax?'Расслабление':'',
-      b.pairs?'Ориентир · '+M.pairCount(b.pairs)+' за раунд':'', b.pace?'Смена темпа по сигналу':'',
-      b.testDate && b.reps?(b.increased?'На 1 повтор больше':'По проверке от '+shortDate(b.testDate)):''].filter(Boolean).join(' ');
+      b.pairs?'цель — '+M.pairCount(b.pairs):'', b.pace?'Смена темпа по сигналу':'',
+      b.id==='shadow-boxing' && b.sets>1?'отдых '+length(b.rest).replace(' ','\u00a0'):'',
+      b.addedSet?'Всего '+b.sets*b.reps+' повт.':b.increased?'На 1 повтор больше':
+        b.testDate && b.reps?'По проверке от '+shortDate(b.testDate):''].filter(Boolean).join(' · ');
     return '<div class="exercise-card"><button type="button" class="block-row" data-demo="'+esc(item.id)+'" aria-expanded="false" aria-label="Показать технику · '+esc(item.name)+' · '+esc(count+' '+extra)+'">'
       + '<span class="row-index">'+String(index+1).padStart(2,'0')+'</span><span class="block-title">'+esc(item.name)+(extra?'<small>'+esc(cap(extra))+'</small>':'')+'</span>'
       + '<span class="row-dose">'+esc(count)+'</span><span class="row-play">'+icon('play','demo-play')+icon('down','demo-collapse')+'</span></button>'
@@ -195,7 +199,7 @@
       let heading = '';
       if (!index || (index===1 && byId.get(p.blocks[0].id).group==='warmup')) {
         const warmup = !index && byId.get(block.id).group==='warmup';
-        const title = warmup?'Разминка':block.circuit?(block.sets===1?'Один круг':'Два круга'):'Основная часть';
+        const title = warmup?'Разминка':block.circuit?['','Один круг','Два круга','Три круга','Четыре круга'][block.sets]:'Основная часть';
         const hint = warmup?'Один раз':block.circuit?'По очереди':'По порядку';
         heading = '<div class="list-heading"><strong>'+title+'</strong><span>'+hint+'</span></div>';
       }
@@ -250,7 +254,7 @@
       const key = day.date;
       const lesson = M.plan(preview,key,now);
       const label = day.done ? 'Записано' : key===now ? 'Сегодня' : '';
-      const kind = dayType(lesson)+' · '+length(lesson.seconds);
+      const kind = dayType(lesson)+' · '+length(lesson.seconds)+(lesson.reduced?' · Разгрузка':'');
       const content = '<span class="month-date">'+esc(dateFmt(key,{day:'numeric',month:'short'}))+'</span>'
         +'<span><strong>'+esc(lesson.title)+'</strong><span class="dose">'+kind+(label?' · '+label:'')+'</span></span>';
       if (!active) return '<div class="month-row">'+content+'</div>';
@@ -267,9 +271,10 @@
       +'<p>Один день — бокс без веса, следующий — гири. Если нужен отдых, пропусти день. Занятие без записи перенесётся.</p>'
       +(active?weeks:form)
       +'<details class="sources"><summary>Как меняется нагрузка '+icon('down')+'</summary>'
-      +'<p>Без проверки бой с тенью начинается с трёх раундов по минуте. После теста в плане будет по 60, 90 или 120 секунд с ориентиром по числу пар. Два полных лёгких занятия подряд добавят по 30 секунд. На двух минутах следующий шаг — смена темпа в приставных шагах.</p>'
-      +'<p>Силовой тест задаёт вариант тяги с пола и отжиманий. Для каждого проверенного движения берём 40–50% меньшего результата. Два полных круга с лёгким усилием дают ещё один повтор за круг. Для тяги к животу нужны два полных лёгких занятия.</p>'
-      +'<p>После тяжёлого или неполного занятия снижаем объём. На четвёртой неделе оставляем по одному подходу или раунду.</p>'
+      +'<p><strong>Бокс.</strong> Начни с трёх раундов по 60, 90 или 120 секунд. После двух полных лёгких занятий на одном уровне меняем что-то одно. Сначала удлиняем раунды до двух минут, затем добавляем ускорения в шагах и раунды боя с тенью. После пяти раундов отдых может сократиться с минуты до 45 секунд. Предел — шесть раундов.</p>'
+      +'<p>После теста можешь записывать пары. Если держишь заданный темп с запасом, ориентир вырастет. Если в каком-то раунде пар меньше цели, прибавку отложим.</p>'
+      +'<p><strong>Сила.</strong> Для каждого движения из теста берём 40–50% меньшего результата. После полных лёгких кругов добавляем по повтору. Когда тяга или отжимания дважды достигнут предела и все станции дадутся легко, добавим круг. Всего до четырёх. В обычных подходах нужны два лёгких выполнения подряд. При добавлении подхода или круга распределяем повторы заново.</p>'
+      +'<p><strong>Разгрузка.</strong> Если было тяжело, не удалось закончить или ты выбрал «Хочу легче», снизим нагрузку. После двух таких занятий за семь дней оставим по одному подходу, кругу или раунду. Два полных занятия подряд без трудностей вернут часть нагрузки. После четырёх вернём рабочий объём. На четвёртой неделе действуют те же правила.</p>'
       +'<p>Из пособий взяты упражнения, методы и принципы самоконтроля. Ежедневное чередование и правила прибавки выбраны для «Раундов».</p>'+references(C.monthRefs)+'</details>'
       +(active?'':weeks)+'<p class="subtle">После 28 занятий начнётся новый цикл. Результаты останутся в дневнике.</p>'
       +(active?'<button class="text-btn" type="button" data-action="stop-month">'+(resume?'Вернуться к комплексу «'+esc(resume)+'»':'Перейти на автоплан')+'</button>':'')+'</div></details>';
@@ -353,9 +358,12 @@
       const label = 'Завтра · '+dayType(lesson);
       next = '<button type="button" class="month-row next-lesson" data-open-date="'+nextDate+'"><span><span class="dose">'+label+'&nbsp;· '+pretty(nextDate).replace(' ','&nbsp;')+'</span><strong>'+esc(lesson.title)+'</strong></span>'+icon('right')+'</button>';
     }
-    const gear = p.kind==='boxing' ? '<div class="equipment">'+roundCount(p)+' · Без веса</div>' : equipment(p.blocks);
+    const shadow = p.blocks.find(b=>b.id==='shadow-boxing');
+    const gear = p.kind==='boxing' && shadow
+      ? '<div class="equipment">Бой с тенью · '+shadow.sets+' × '+length(shadow.work)+' · Без веса</div>'
+      : equipment(p.blocks);
     const test = activeDay===now ? checkLink('next') : '';
-    const workout = p.blocks.length ? gear+(canStart?test:'')+exerciseList(p)
+    const workout = p.blocks.length ? gear+(p.daily?note:'')+(canStart?test:'')+exerciseList(p)
       +'<p class="transition-note">'+icon('clock')+'<span>На смену упражнения — '+length(p.transition)+'. Начинай, когда увидишь «Работа».</span></p>'
       : next || p.missed ? '' : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
     let actions = '';
@@ -376,7 +384,7 @@
     const books = auto ? '<div><a class="text-btn" href="#month">Открыть программу по книгам '+icon('right')+'</a></div>' : '';
     const title = doneToday ? 'На сегодня всё' : p.title;
     const body = doneToday ? '<p>'+esc(p.title)+'&nbsp;· '+length(p.seconds)+'</p>'+next+test+actions+'<details class="sources"><summary>План занятия '+icon('down')+'</summary>'+workout+methodCard(p)+'</details>'
-      : recovery+workout+next+actions+volume+books+note;
+      : recovery+workout+next+actions+volume+books+(p.daily?'':note);
     return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(title)+'</h1>'+body+'</section>'
       + weekPanel(s)+(doneToday?'':methodCard(p));
   }
@@ -593,9 +601,7 @@
       let goal = '<p>Пока пропустим это движение.</p>';
       if (target) {
         const name = target.id===r.id ? '' : byId.get(target.id).name+' · ';
-        const volume = target.circuit
-          ? target.sets+' '+plural(target.sets,'круг','круга','кругов')+' по '+target.reps+' повт.'
-          : dose(byId.get(target.id),target);
+        const volume = dose(byId.get(target.id),target);
         goal = '<button type="button" class="text-btn check-goal" data-open-date="'+plan.date+'"><span class="sr-only">Открыть занятие · '+esc(byId.get(target.id).name)+' · </span>'+
           '<span>'+shortDate(plan.date)+' · '+esc(name+volume)+'</span>'+icon('right')+'</button>'+
           (plan.reduced?'<p class="subtle">Облегчённое занятие</p>':target.testDate && !box?'<p class="subtle">'+esc(target.reason)+'</p>':'');
@@ -610,7 +616,7 @@
           (box?' пар · усилие ':' повт. · запас ')+series(slice(previous),'effort')+'</p>':'')+'</div>';
     }).join('');
     const reason = level==='ease' ? 'Ближайшее занятие этого вида станет легче. Если ещё не восстановился, отдохни.' :
-      box ? 'Ориентир — 80% темпа самого медленного раунда, до одной пары за две секунды. Сохраняй технику, даже если выйдет меньше.' :
+      box ? 'Стартовый ориентир — 80% темпа самого медленного раунда. По записям он может вырасти до 90%, максимум одна пара за две секунды. Сохраняй технику, даже если выйдет меньше.' :
       'Для каждого движения взяли меньший результат из двух подходов.';
     const next = plans[0];
     return '<section class="check-body"><h2>'+levelNames[level]+'</h2><p>'+reason+'</p><div>'+rows+'</div>'+
@@ -643,7 +649,7 @@
     const instructions = box?'Двигайся в ровном разговорном темпе. Одна пара — движение левой и правой рукой. В новом раунде начинай счёт с нуля. Отдых — 1 минута.':
       'Лимита повторов нет. Считай только полные движения с одинаковой амплитудой, которые успел закончить до сигнала. На отдыхе запиши результат. Между подходами — 2 минуты.';
     const rule = box?'Три лёгких раунда от 30 пар с сохранением хотя бы 90% темпа первого дают 3 раунда по 2 минуты. От 20 пар и 80% — по 90 секунд. Если хотя бы в одном раунде меньше, начнём с минуты.</p>'+
-      '<p>Ориентир на раунд — 80% темпа самого медленного раунда с округлением, максимум одна пара за две секунды. После двух полных лёгких занятий прибавим по 30 секунд. На двух минутах добавим смену темпа в шагах.':
+      '<p>Начнём с 80% темпа самого медленного раунда, максимум одна пара за две секунды. После двух полных лёгких занятий можем добавить время, смену темпа в шагах или ещё один раунд. Ориентир по парам растёт только по записанным результатам.':
       'Для каждого движения берём меньший результат. Если в обоих подходах оставалось 4 повтора или больше и во втором сохранилось хотя бы 90% повторов первого, берём 50%. В остальных полных подходах с запасом — 40%. Округляем до целого, минимум один повтор.</p>'+
       '<p>Отжимания от пола и тягу двух гирь оставим в плане, если в обоих подходах есть хотя бы 4 чистых повтора. Иначе начнём с колен или с одной гири. Предел за подход — 15 повторов от пола, 8 в тяге двух гирь и 10 для остальных движений теста.';
     const done = state.history.some(h=>h.date===localToday()) || measurements().some(c=>c.version && c.date===localToday());
