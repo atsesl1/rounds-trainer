@@ -4,6 +4,8 @@
   const dayMs = 86400000;
   const limitSeconds = 30 * 60;
   const transition = 30;
+  // Time for footwork per lap. Keep every equipment change at 30 seconds.
+  const lineStepSeconds = [60,60,45,40,30,20];
 
   function todayKey(date = new Date()) {
     const pad = n => String(n).padStart(2, '0');
@@ -154,7 +156,7 @@
       stages(h).every(b=>b.sets===laps && (!b.reps || b.reps>=4 && spreadReps(b))));
     // A calf raise alone cannot unlock an extra round of kettlebells and push-ups.
     const capped = id=>pair.every(h=>stages(h).some(b=>b.id===id && b.reps>=repLimit(byId.get(id))));
-    if (!moved && laps<4 && ready && ['deadlift','double-deadlift','knee-pushup','pushup'].some(capped)) return laps+1;
+    if (!moved && laps<lineStepSeconds.length && ready && ['deadlift','double-deadlift','knee-pushup','pushup'].some(capped)) return laps+1;
     return laps;
   }
 
@@ -193,7 +195,7 @@
     } else if (block && !reduced && circuit && sets===block.sets+1 && block.sets>=2 && spreadReps(block)) {
       reps = spreadReps(block);
       addedSet = true;
-      reason = 'Добавили круг. Повторов за круг меньше, за всё занятие — больше.';
+      reason = 'Добавили круг. Распределили повторы заново, чтобы за всё занятие получилось чуть больше.';
     } else if (block && !reduced && !moved && previous===latest && easy(latest) &&
         (circuit ? sets===block.sets && sets>=2 : easy(repeats.at(-2)))) {
       const next = spreadReps(block);
@@ -536,14 +538,16 @@
     return limits;
   }
 
-  // Levels 1–4 retain the meaning of testGoal in existing diaries.
+  // Step numbers are stored in the diary. Append new steps without reordering old ones.
   const boxSteps = [
     {sets:3,work:60,rest:60}, {sets:3,work:90,rest:60}, {sets:3,work:120,rest:60},
     {sets:3,work:120,rest:60}, {sets:4,work:120,rest:60}, {sets:5,work:120,rest:60},
     {sets:5,work:120,rest:45}, {sets:6,work:120,rest:45},
+    {sets:7,work:120,rest:45}, {sets:7,work:120,rest:40},
+    {sets:7,work:120,rest:30}, {sets:8,work:120,rest:30},
   ];
 
-  function boxingDose(history, schedule) {
+  function boxingDose(history, schedule, checks) {
     const {check,level,reduced,soft,moved} = schedule;
     const test = check && timedCheck(check) && level!=='ease' ? check : null;
     const weakest = test && Math.min(...test.rounds.map(r=>r.count));
@@ -551,12 +555,20 @@
     const id = 'shadow-boxing';
     const shadow = h=>h?.plan.blocks.find(b=>b.id===id);
     const result = h=>h.results.find(r=>r.id===id);
-    const sessions = history.filter(h=>h.kind==='boxing' && shadow(h) && shadow(h).testDate===test?.date &&
-      (!check || h.date>=check.date));
-    const last = sessions.at(-1), previous = shadow(last);
+    const boxing = history.filter(h=>h.kind==='boxing' && shadow(h));
+    const sessions = boxing.filter(h=>shadow(h).testDate===test?.date && (!check || h.date>=check.date));
     const stepOf = b=>b.testGoal ?? b.boxStep ?? (b.sets<3 ? 1 : b.work===120 ? 3 : b.work===90 ? 2 : 1);
     const start = !test || schedule.returning ? 1 : level==='build' ? 3 :
       weakest>=20 && weakest>=test.rounds[0].count*0.8 ? 2 : 1;
+    // A comparable retest carries the last dose, never the streak that earned it.
+    let last = sessions.at(-1);
+    const prior = shadow(boxing.at(-1));
+    if (!last && test && !schedule.returning && prior && stepOf(prior)>start) {
+      const old = checks.findLast(c=>c?.kind==='boxing' && c.date===prior.testDate && validCheck(c) && timedCheck(c));
+      if (old ? weakest>=Math.min(...old.rounds.map(r=>r.count)) : !prior.testDate && level==='build') last=boxing.at(-1);
+    }
+    const previous = shadow(last);
+    const carried = previous && !sessions.length;
     let step = previous ? stepOf(previous) : start;
     const pair = sessions.slice(-2);
     const below = h=>{
@@ -565,18 +577,21 @@
     };
     const ready = pair.length===2 && pair.every(h=>easySession(h) && !below(h) &&
       stepOf(shadow(h))===step && shadow(h).sets===boxSteps[step-1].sets && shadow(h).pairs===previous.pairs);
-    const lastGuide = shadow(sessions.findLast(h=>!h.plan.reduced && shadow(h)?.pairs))?.pairs;
-    let pairs = test && Math.max(guide(boxSteps[step-1].work),step>=5 ? lastGuide || 0 : 0);
-    let reason = !previous && test && !schedule.returning ? 'В самом медленном раунде проверки — '+pairCount(weakest)+'.'
+    // A reduced lesson has no pace target. Keep the last working pace across that gap.
+    const lastGuide = shadow(boxing.findLast(h=>!h.plan.reduced))?.pairs;
+    let pairs = test && (step>=5 && lastGuide ? lastGuide : guide(boxSteps[step-1].work));
+    let reason = carried ? 'После повторной проверки сохраняем освоенные раунды и отдых. Дальше учитываем новые записи.'
+      : !previous && test && !schedule.returning ? 'В самом медленном раунде проверки — '+pairCount(weakest)+'.'
       : 'Для прибавки нужны два полных лёгких занятия по боксу подряд.';
     if (previous && !completed(last,previous)) {
       step = Math.max(1,step-1);
-      pairs = test && guide(boxSteps[step-1].work);
+      pairs = test && Math.min(pairs,guide(boxSteps[step-1].work));
       reason = 'В прошлый раз было тяжело или не удалось закончить. Снижаем нагрузку.';
     } else if (ready && !moved && !reduced) {
       // Only raise the pace guide when the athlete actually counted both sessions.
-      const faster = test && (step===5 || step===8) && pair.every(h=>result(h).pairs) &&
-        Math.min(pairs+2,guide(120,step===5 ? 0.85 : 0.9));
+      const current = boxSteps[step-1];
+      const ratio = current.sets===4 ? 0.85 : current.sets===8 ? 0.95 : current.sets>=6 ? 0.9 : 0;
+      const faster = test && ratio && pair.every(h=>result(h).pairs) && Math.min(pairs+2,guide(120,ratio));
       if (faster>pairs) {
         pairs = faster;
         reason = 'Дважды удержал темп с запасом. Новый ориентир — '+pairCount(pairs)+' за раунд.';
@@ -585,16 +600,17 @@
         if (test && step<=3) pairs = guide(boxSteps[step-1].work);
         reason = step<=3 ? 'Два занятия дались легко. Добавили 30 секунд к каждому раунду.'
           : step===4 ? 'Два занятия дались легко. В приставных шагах добавили ускорения по 15 секунд.'
-          : step===7 ? 'Пять раундов дважды дались легко. Отдых между ними теперь 45 секунд.'
+          : boxSteps[step-1].rest<current.rest ? 'Два занятия дались легко. Отдых между раундами теперь '+spokenTime(boxSteps[step-1].rest)+'.'
           : 'Два занятия дались легко. Добавили один раунд боя с тенью.';
-      } else reason = test && pairs<guide(120,0.9) ? 'Сохрани шесть раундов. Запиши пары, чтобы уточнить ориентир по темпу.'
-        : 'Сохрани шесть раундов по две минуты. Следи за равновесием до конца занятия.';
+      } else reason = test && pairs<guide(120,ratio) ? 'Сохрани восемь раундов. Запиши пары, чтобы уточнить ориентир по темпу.'
+        : 'Восемь раундов по две минуты. Чтобы уточнить темп, повтори проверку по боксу в отдельный день.';
     } else if (last && below(last)) {
       reason = 'В одном из раундов темп был ниже ориентира. Повтори нагрузку без прибавки.';
     }
-    const dose = {...boxSteps[step-1]};
+    const normal = boxSteps[step-1];
+    const dose = {...normal};
     if (reduced) {
-      if (soft) Object.assign(dose,{sets:dose.sets-1,rest:60});
+      if (soft) Object.assign(dose,{sets:Math.min(6,dose.sets-1),rest:60});
       else Object.assign(dose,{sets:1,work:60,rest:60});
       reason = 'Облегчённое занятие. Держи ровный темп без ускорений.';
     }
@@ -604,7 +620,7 @@
       block.testGoal = step;
       if (!reduced) block.pairs = pairs;
     } else block.boxStep = step;
-    return {block,pace:step>=4 && !reduced};
+    return {block,pace:step>=4 && !reduced,rounds:normal.sets};
   }
 
   // Count each logged day once, even when several movements were difficult.
@@ -677,7 +693,7 @@
     const next = addDays(date,box ? 1 : 2);
     const returning = pause || (restart>=0 && (!check || check.date<history[0].date));
     const schedule = {next,reduced,soft,repeats,moved,box,daily:true,level,check,limits,returning};
-    if (box) schedule.shadow = boxingDose(history,schedule);
+    if (box) schedule.shadow = boxingDose(history,schedule,state.checks);
     else schedule.targets = measuredTargets(check,past,date);
     const card = buildRoutine(day.id,date,byId,past,schedule);
     if (pause) card.restart = true;
@@ -723,9 +739,11 @@
       if (!base) return null;
       const item = {...base,...slot,id,target};
       if (rounds && index > 0) Object.assign(item, {circuit:true, sets:rounds, rest:0});
-      if (schedule.daily && item.circuit && id==='line-step' && rounds>2) item.work = rounds===3 ? 45 : 40;
+      if (schedule.daily && item.circuit && id==='line-step') item.work = lineStepSeconds[rounds-1];
+      // Trade accessory footwork for more shadow boxing, keeping the warm-up and cool-down.
+      if (shadow?.rounds>=8 && (id==='turn-shift' || id==='boxer-step')) item.sets=1;
       if (shadow && (id==='stance-slide' || id==='lateral-shuffle')) {
-        item.work = Math.min(item.work,shadow.block.work);
+        item.work = Math.min(item.work,shadow.rounds>=7 ? 60 : shadow.block.work);
         item.pace = shadow.pace;
       }
       if (schedule.reduced && !schedule.soft) {
@@ -960,5 +978,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, maxBoxStep:boxSteps.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();
