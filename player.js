@@ -67,7 +67,7 @@
     const playbackNote = element('playback'), foreground = element('foreground');
     const voiceToggle = element('voice'), notice = element('voice-notice'), retry = element('retry');
     let index = 0, mode = 'idle', timeout, pausedAt = 0, startedAt, speechOnReturn = false;
-    let lastCount = '', currentSide = '';
+    let lastCount = '', currentSide = '', lastCue = '';
     const technique = element('technique');
     let demo = null, demoId = '', demoPending = false;
     const voice = RoundsVoice.create(voiceStatus);
@@ -172,10 +172,12 @@
       forward.disabled = !active || index === phases.length - 1;
       const after = phases[index + 1];
       lead.textContent = working || mode==='paused' ? '' : 'После сигнала';
-      exercise.textContent = item.name;
+      const task = phase.kind==='work' ? phase.coaching : after?.coaching;
+      exercise.textContent = task?.title || item.name;
       const reps = block.reps ? block.reps + ' повт.' + (item.side ? ' на сторону' : '') + ' · ' : '';
       const upcoming = !working && after?.kind==='work' && phase.kind!=='work' ? label(after)+' · ' : '';
-      dose.textContent = upcoming + reps + (block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs)+' · ' : '') + item.load;
+      dose.textContent = upcoming + reps + (block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs)+' · ' : '') +
+        (task ? item.name+' · ' : '') + item.load;
       next.hidden = !working;
       next.querySelector('strong').textContent = !after ? 'Завершение тренировки'
         : after.id !== phase.id ? items.get(after.id).name : label(after);
@@ -276,7 +278,13 @@
       timer.textContent = clock(seconds);
       fill.style.transform = 'scaleX(' + seconds / phase.seconds + ')';
       const pace = RoundsModel.paceInstruction(phase, seconds);
-      const side = pace || RoundsModel.sideInstruction(phase, item, seconds, false);
+      const cue = RoundsModel.coachInstruction(phase,seconds);
+      if (phase.coaching) {
+        const title = cue || phase.coaching.title;
+        if (exercise.textContent!==title) exercise.textContent = title;
+      }
+      const side = pace || RoundsModel.sideInstruction(phase, item, seconds, false) ||
+        (phase.kind==='transition' && phase.set===1 && item.cue) || '';
       technique.classList.toggle('is-left-side', side === item.sideCues?.second || (item.id === 'line-step' && phase.set % 2 === 0));
       const sideChanged = side !== currentSide;
       if (sideChanged) {
@@ -289,7 +297,9 @@
         if (count) {
           if (count !== lastCount || index !== previous) say(count, now + remaining - (seconds - 1) * 1000);
         } else if (index !== previous || repeatSpeech) announce(phase, seconds);
+        else if (cue && lastCue!==cue) say(cue,now+Math.min(3000,remaining));
         else if (sideChanged && side) say(pace || RoundsModel.sideInstruction(phase, item, seconds));
+        lastCue = cue;
         lastCount = count;
       }
       if (mode === 'running') timeout = setTimeout(tick, Math.ceil(remaining % 1000) || 1000);

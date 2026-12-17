@@ -31,7 +31,10 @@
     if (block.pairs) dose.push('target','pairs:' + block.pairs);
     if (item.side && block.reps) dose.push('per-side');
     if (block.window) dose.push('time:' + block.window);
-    if (phase.kind === 'transition') return ['next', name, ...dose, 'prepare', 'time:' + phase.seconds];
+    if (phase.kind === 'transition') {
+      if (item.cue && phase.set===1) dose.push('cue:'+item.id);
+      return ['next', name, ...dose, 'prepare', 'time:' + phase.seconds];
+    }
 
     const clips = [];
     if (phase.circuit) clips.push('circuit:' + phase.set);
@@ -41,6 +44,7 @@
       if (phase.sets > 1) clips.push('of:' + phase.sets);
     }
     clips.push(name);
+    if (phase.coaching) clips.push('coach:' + phase.coaching.topic);
     if (phase.pace) clips.push('steady');
     if (item.sideCues) clips.push('first:' + item.id);
     if (item.roundCues) clips.push('lead:' + ((phase.set - 1) % item.roundCues.length));
@@ -60,7 +64,11 @@
         throw Error('Проверь длительность тренировки.');
       const item = items.get(phase.id), block = blocks.get(phase.id);
       const boundary = {at, tone: phase.kind === 'work' ? 784 : 523, clips:phaseClips(phase, block, item)};
+      if (phase.nextTopic) boundary.clips.push('next','coach:'+phase.nextTopic);
       cues.push(boundary);
+      for (const event of phase.coaching?.events || []) {
+        cues.push({at:at+event.at, clips:['coach:'+event.key]});
+      }
       if (phase.kind === 'work' && item.sideCues) {
         cues.push({at:at + phase.seconds / 2, clips:['change:' + item.id, 'second:' + item.id]});
       }

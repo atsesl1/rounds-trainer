@@ -118,6 +118,12 @@ main:focus { outline: none }
 .sources > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding-block: 6px; font-size: .9375rem; font-weight: 650 }
 details[open] > summary .chev, .sources[open] > summary .icon { transform: rotate(180deg) }
 .sources p, .sources > a { display: block; margin-top: 8px }
+.coach-plan.sources { margin: 0 0 6px; border: 0; font-size: .9375rem }
+.coach-plan.sources summary { color: var(--accent); min-height: 44px; padding-block: 6px }
+.coach-plan ol { padding-inline-start: 1.6em; margin-block: 10px }
+.coach-plan li + li { margin-top: 4px }
+.coach-plan li::marker { color: var(--muted); font-variant-numeric: tabular-nums }
+.coach-plan[open] { padding-bottom: 10px }
 
 /* Inline technique */
 .demo-trigger { position: relative; border-radius: 10px; overflow: hidden; min-height: 48px; display: grid; place-items: center }

@@ -685,6 +685,306 @@
     "of:8": [
       3280682,
       13446
+    ],
+    "coach:rhythm": [
+      3294128,
+      23990
+    ],
+    "coach:feet": [
+      3318118,
+      23800
+    ],
+    "coach:guard": [
+      3341918,
+      24808
+    ],
+    "coach:breathe": [
+      3366726,
+      24036
+    ],
+    "coach:balance": [
+      3390762,
+      20261
+    ],
+    "coach:relax": [
+      3411023,
+      17657
+    ],
+    "coach:range": [
+      3428680,
+      20487
+    ],
+    "coach:exit": [
+      3449167,
+      16157
+    ],
+    "coach:move": [
+      3465324,
+      20125
+    ],
+    "coach:counter": [
+      3485449,
+      28269
+    ],
+    "coach:series": [
+      3513718,
+      32874
+    ],
+    "coach:defend": [
+      3546592,
+      25399
+    ],
+    "coach:react": [
+      3571991,
+      22228
+    ],
+    "coach:free": [
+      3594219,
+      22749
+    ],
+    "coach:jab": [
+      3616968,
+      10111
+    ],
+    "coach:doubleJab": [
+      3627079,
+      14018
+    ],
+    "coach:back": [
+      3641097,
+      13484
+    ],
+    "coach:two": [
+      3654581,
+      16627
+    ],
+    "coach:side": [
+      3671208,
+      16686
+    ],
+    "coach:left": [
+      3687894,
+      14048
+    ],
+    "coach:right": [
+      3701942,
+      15585
+    ],
+    "coach:slipL": [
+      3717527,
+      15518
+    ],
+    "coach:slipR": [
+      3733045,
+      16585
+    ],
+    "coach:reply": [
+      3749630,
+      19096
+    ],
+    "coach:three": [
+      3768726,
+      14225
+    ],
+    "coach:four": [
+      3782951,
+      17464
+    ],
+    "coach:cover": [
+      3800415,
+      12345
+    ],
+    "coach:angle": [
+      3812760,
+      22425
+    ],
+    "coach:escape": [
+      3835185,
+      21465
+    ],
+    "coach:change": [
+      3856650,
+      19719
+    ],
+    "coach:returnL": [
+      3876369,
+      23220
+    ],
+    "coach:returnR": [
+      3899589,
+      23224
+    ],
+    "coach:block": [
+      3922813,
+      24548
+    ],
+    "coach:burst": [
+      3947361,
+      27907
+    ],
+    "coach:steady": [
+      3975268,
+      24780
+    ],
+    "name:pause-pushup": [
+      4000048,
+      20712
+    ],
+    "cue:pause-pushup": [
+      4020760,
+      29056
+    ],
+    "name:slow-pushup": [
+      4049816,
+      28594
+    ],
+    "cue:slow-pushup": [
+      4078410,
+      44317
+    ],
+    "name:staggered-deadlift": [
+      4122727,
+      25772
+    ],
+    "cue:staggered-deadlift": [
+      4148499,
+      40402
+    ],
+    "first:staggered-deadlift": [
+      4188901,
+      23050
+    ],
+    "second:staggered-deadlift": [
+      4211951,
+      23500
+    ],
+    "change:staggered-deadlift": [
+      4235451,
+      27359
+    ],
+    "name:pause-row": [
+      4262810,
+      23733
+    ],
+    "cue:pause-row": [
+      4286543,
+      37722
+    ],
+    "first:pause-row": [
+      4324265,
+      25583
+    ],
+    "second:pause-row": [
+      4349848,
+      25248
+    ],
+    "change:pause-row": [
+      4375096,
+      34388
+    ],
+    "name:pause-squat": [
+      4409484,
+      32523
+    ],
+    "cue:pause-squat": [
+      4442007,
+      33530
+    ],
+    "name:pause-split": [
+      4475537,
+      26078
+    ],
+    "cue:pause-split": [
+      4501615,
+      32667
+    ],
+    "first:pause-split": [
+      4534282,
+      22867
+    ],
+    "second:pause-split": [
+      4557149,
+      23861
+    ],
+    "change:pause-split": [
+      4581010,
+      16149
+    ],
+    "name:pair-split": [
+      4597159,
+      29679
+    ],
+    "cue:pair-split": [
+      4626838,
+      33830
+    ],
+    "first:pair-split": [
+      4660668,
+      23240
+    ],
+    "second:pair-split": [
+      4683908,
+      23134
+    ],
+    "change:pair-split": [
+      4707042,
+      27743
+    ],
+    "name:slow-press": [
+      4734785,
+      34746
+    ],
+    "cue:slow-press": [
+      4769531,
+      39290
+    ],
+    "name:slow-calf": [
+      4808821,
+      26389
+    ],
+    "cue:slow-calf": [
+      4835210,
+      42879
+    ],
+    "name:slow-march": [
+      4878089,
+      22660
+    ],
+    "cue:slow-march": [
+      4900749,
+      43019
+    ],
+    "first:slow-march": [
+      4943768,
+      21225
+    ],
+    "second:slow-march": [
+      4964993,
+      21684
+    ],
+    "change:slow-march": [
+      4986677,
+      26627
+    ],
+    "name:hold-march": [
+      5013304,
+      26886
+    ],
+    "cue:hold-march": [
+      5040190,
+      33490
+    ],
+    "first:hold-march": [
+      5073680,
+      20959
+    ],
+    "second:hold-march": [
+      5094639,
+      20595
+    ],
+    "change:hold-march": [
+      5115234,
+      27565
     ]
   }
 }
