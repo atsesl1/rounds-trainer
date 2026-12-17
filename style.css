@@ -124,6 +124,8 @@ details[open] > summary .chev, .sources[open] > summary .icon { transform: rotat
 .coach-plan li + li { margin-top: 4px }
 .coach-plan li::marker { color: var(--muted); font-variant-numeric: tabular-nums }
 .coach-plan[open] { padding-bottom: 10px }
+.week-advice { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-block: 8px; padding-block: 7px; font-size: .9375rem; line-height: 1.4; text-decoration: none }
+.week-advice strong { text-decoration: underline; text-underline-offset: .18em }
 
 /* Inline technique */
 .demo-trigger { position: relative; border-radius: 10px; overflow: hidden; min-height: 48px; display: grid; place-items: center }
@@ -267,6 +269,17 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .month-date { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums }
 .month-row .icon, .month-row[aria-current] strong { color: var(--accent) }
 .month-body > :is(p,.sources,form), .routine-body > .sources { margin-block: 12px }
+.goal-picker > summary { min-height: 48px; color: var(--accent); font-size: 1rem }
+.goal-picker[open] > summary span span { display: none }
+.goal-picker .choice { cursor: pointer; touch-action: manipulation; align-items: flex-start }
+.goal-picker input { flex: none; width: 21px; height: 21px; margin: 1px 0 0 }
+@media (forced-colors: none) {
+  .goal-picker input { appearance: none; border: 2px solid var(--muted); border-radius: 50% }
+  .goal-picker input:checked { border: 6px solid var(--accent) }
+}
+.goal-picker input:checked + span strong { color: var(--accent) }
+.goal-picker .dose { margin-top: 3px }
+.goal-picker .button { margin-block: 14px 8px }
 .month-body p, .routine-body p { max-width: 68ch }
 .month-body > p + p, .routine-body > p + p { margin-top: 8px }
 .routine-group { margin-top: 32px }
@@ -280,6 +293,14 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 
 .progress, .next-workout { padding-top: 20px; border-top: 1px solid var(--line) }
 .progress { padding-bottom: 12px }
+.week-review { container-type: inline-size; margin-top: 20px }
+.week-review .week-tip { color: var(--accent); margin-top: 16px; font-size: 1.0625rem }
+.week-review > p.subtle { margin-bottom: 2px }
+.week-review > .text-btn { margin-bottom: 6px }
+.week-review h3 + .dose { margin-top: 5px }
+.week-review .history-value { font-weight: 650; flex-shrink: 0 }
+.week-review .week-next { grid-template-columns: minmax(0,1fr) auto; min-height: 48px }
+.week-review .history-row + .sources { border-top: 0 }
 .progress h3 { margin-top: 20px }
 .progress > .subtle { margin-block: 8px 16px }
 .progress-item { margin-block: 12px; font-size: .9375rem }
@@ -317,6 +338,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   .month-row .month-date { grid-column: 1 / -1 }
 }
 @media (hover: hover) {
+  .week-advice:hover span, .goal-picker .choice:hover strong { text-decoration: underline; text-underline-offset: .18em }
   button.day:not(:disabled,[aria-pressed="true"]):hover { background: var(--tint) }
   button.month-row:hover strong, .routine-head:hover strong, .month-week > summary:hover { text-decoration: underline; text-underline-offset: .18em }
 }
@@ -413,6 +435,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   font: 800 1.875rem/1.1 var(--gong-display); letter-spacing: -.016em;
   text-transform: uppercase; text-wrap: balance;
 }
+.player-exercise.is-situation { min-height: 2.2em; display: grid; align-content: center }
 .player-dose:not(:empty) { margin-top: 6px; color: var(--gong-muted); font-weight: 600; font-size: .9rem }
 .player-side:not(:empty) { margin-top: 6px; font-size: 1.05rem; font-weight: 700 }
 .player-technique {
@@ -425,7 +448,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   inset: auto 10px 10px auto; color: var(--gong-bg); background: var(--gong-action);
   padding: 9px 12px; border-radius: 20px; font-size: .85rem;
 }
-.player-technique .technique-frame.is-playing .technique-action { width: 40px; height: 40px; padding: 0 }
+.player-technique .technique-frame.is-playing .technique-action { width: 44px; height: 44px; padding: 0 }
 .player-controls { display: grid; gap: 10px }
 .player-voice-options { flex-wrap: wrap; column-gap: 8px; row-gap: 4px }
 .player-playback { flex: 1 1 10rem; text-align: end; font-size: .85rem }

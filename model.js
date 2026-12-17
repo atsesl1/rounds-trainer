@@ -397,6 +397,16 @@
     return metTarget(result, b) && result.effort !== 'hard' && result.quality!=='lost';
   }
 
+  function comparisonKey(h,b,result) {
+    const p=h.plan;
+    return [p.routine || (p.month?'month':''),h.kind,b.id,b.sets,b.rest,!!b.circuit,b.window || 0,
+      !!b.pace,b.coach || 0,b.response || '',b.scenes ? pairRounds(b).join(',') : '',result.sets].join('/');
+  }
+
+  function totalReps(r) {
+    return r.perSet?.reduce((a,n)=>a+n,0) ?? r.sets * r.reps;
+  }
+
   // Compare saved work in the same setting. A smaller week is not a decline.
   function progress(history, asOf = todayKey()) {
     const start = addDays(asOf, -27);
@@ -421,11 +431,9 @@
         if (!item || item.group === 'warmup') continue;
         const result = h.results.find(r => r.id === b.id);
         if (!result || (result.sets && !b.reps && !result.work)) continue;
-        const volume = !result.sets ? 0 : b.reps
-          ? result.perSet?.reduce((a,n)=>a+n,0) ?? result.sets * result.reps
-          : result.sets * result.work;
+        const volume = !result.sets ? 0 : b.reps ? totalReps(result) : result.sets * result.work;
         const current = {date:h.date, result, volume, block:b, title:p.title};
-        const format = [key,h.kind,b.id,b.sets,b.rest,!!b.circuit,b.window || 0,!!b.pace,b.coach || 0,result.sets].join('/');
+        const format = comparisonKey(h,b,result);
         const previous = prior.get(format);
         let status;
         if (!result.sets) status = 'skip';
@@ -503,6 +511,11 @@
     return cycle.done===cycle.days.length && asOf>=cycle.end ? {...s,month:cycle.end} : s;
   }
 
+  function goalOf(state) {
+    const goal=state?.goal;
+    return typeof goal==='string' && Object.hasOwn(globalThis.RoundsCatalog.goals,goal) ? goal : 'general';
+  }
+
   // Only saved lessons advance the sequence. A missed day shifts all later dates.
   function monthSchedule(state, asOf = todayKey(), firstKind) {
     if (!state.month) return null;
@@ -511,6 +524,9 @@
     const prior = history.findLast(h=>h.date<state.month);
     const first = firstKind || (prior && prior.kind!=='strength' ? 'strength' : 'boxing');
     const logged = history.filter(h=>h.plan?.daily && h.plan.month===state.month);
+    const goal=globalThis.RoundsCatalog.goals[goalOf(state)];
+    const rotation={boxing:goal.box || boxing.map(b=>b.id),strength:goal.bells || monthBells};
+    const last={};
     // Test days have their own results and do not consume a lesson or count as a missed day.
     const testDays = new Set((Array.isArray(state.checks) ? state.checks : [])
       .filter(c=>c?.version && !c.after && validCheck(c) && c.date<=asOf).map(c=>c.date));
@@ -523,8 +539,12 @@
       next = addDays(date,1);
       const box = (i%2===0) === (first==='boxing');
       const index = Math.floor(i/2);
-      const id = box ? boxing[index%boxing.length].id : monthBells[index%monthBells.length];
-      return {id,kind:box?'boxing':'strength',date,due,week:Math.floor(i/7)+1,number:i+1,done:!!logged[i]};
+      const kind=box?'boxing':'strength', series=rotation[kind];
+      let id = logged[i]?.plan.routine || series[index%series.length];
+      // Changing the focus halfway through a cycle must not repeat yesterday's drill of this kind.
+      if (!logged[i] && last[kind]===id) id=series.find(key=>key!==id && key!==series[(index+1)%series.length]);
+      last[kind]=id;
+      return {id,kind,date,due,week:Math.floor(i/7)+1,number:i+1,done:!!logged[i]};
     });
     return {days,done:logged.length,end:next,testDays};
   }
@@ -666,27 +686,58 @@
     {sets:7,work:120,rest:30}, {sets:8,work:120,rest:30},
   ];
 
+  // Keep the first round for rhythm and leave the two timed accelerations intact.
+  function situations(block,goal,date) {
+    const topics=goal==='technique' ? ['defence','corner','distance','exchange'] :
+      Object.keys(globalThis.RoundsCatalog.coach.scenes);
+    let index=Math.floor(ordinal(date)/2);
+    return Array.from({length:block.sets},(_,i)=>{
+      const set=i+1;
+      if (set===1 || (block.coach>=5 && (set===5 || set===7))) return null;
+      const active=goal==='reaction' ? set<=7 || block.coach>=5 : goal==='endurance' ? set%4===2 : set%2===0;
+      return active ? topics[index++%topics.length] : null;
+    });
+  }
+
+  function pairRounds(block,sets=block.sets) {
+    return Array.from({length:Math.min(block.sets,sets)},(_,i)=>i+1).filter(n=>!block.scenes?.[n-1]);
+  }
+
   // The screen and offline soundtrack must get exactly the same choices, even after a seek.
   function coachRound(block, set, date) {
-    const {rounds,cues} = globalThis.RoundsCatalog.coach;
+    const {rounds,cues,scenes} = globalThis.RoundsCatalog.coach;
     const level = block.coach;
     const basics = ['rhythm','feet','guard','breathe','balance','relax'];
     const [theme,...actions] = rounds[set-1];
     const topic = level===1 ? basics[(set-1)%basics.length] : theme;
     const events = [];
     const cue = (at,key)=>events.push({at,key,text:cues[key]});
-    if (level===1) {
+    let seed = (ordinal(date)*31 + set*197 + level) >>> 0;
+    const pick = n=>{
+      seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
+      return Math.floor(seed / 4294967296 * n);
+    };
+    const scene=block.scenes?.[set-1];
+    if (scene) {
+      const moves=scenes[scene];
+      const times=level>=4 ? [16,36,55,76,100] : [20,45,70,95];
+      let last;
+      for (const time of times) {
+        if (time>block.work-12) break;
+        const at=time+pick(7)-3;
+        const options=moves.filter(move=>move!==last);
+        last=options[pick(options.length)];
+        cue(at,last[0]);
+        if (block.response==='guided') cue(at+3,last[1]);
+      }
+      return {topic:scene,title:cues[scene],response:block.response,events};
+    } else if (level===1) {
       const moves = ['two','back','right','two','left','side','two','back'];
       cue(20,moves[set-1]);
       cue(45,basics[set%basics.length]);
       if (block.work>=90) cue(70,moves[(set+2)%moves.length]);
       if (block.work===120) cue(95,basics[(set+2)%basics.length]);
     } else {
-      let seed = (ordinal(date)*31 + set*197 + level) >>> 0;
-      const pick = n=>{
-        seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
-        return Math.floor(seed / 4294967296 * n);
-      };
       const pool = actions.slice(0,level===6 ? 4 : 3);
       if (set>=7 && level>=3) pool.push('jab','back','slipL','right','three');
       const times = level<4 ? [22,56,94] : [16,36,55,76,100];
@@ -737,10 +788,7 @@
     let step = previous ? stepOf(previous) : start;
     let coach = previous?.coach || 1;
     const pair = sessions.slice(-2);
-    const below = h=>{
-      const b = shadow(h), r = result(h);
-      return r?.pairs?.some(n=>n<b.pairs || n*b.work<b.pairs*r.work);
-    };
+    const below = h=>belowPace(shadow(h),result(h));
     const ready = pair.length===2 && pair.every(h=>easySession(h) && !below(h) && (shadow(h).coach || 1)===coach &&
       stepOf(shadow(h))===step && shadow(h).sets===boxSteps[step-1].sets && shadow(h).pairs===previous.pairs);
     // A reduced lesson has no pace target. Keep the last working pace across that gap.
@@ -796,7 +844,21 @@
       if (!reduced && coach===1) block.pairs = pairs;
       else if (coach>1) block.pairGuide = pairs;
     } else block.boxStep = step;
+    if (!reduced) {
+      block.scenes=situations(block,schedule.goal,schedule.date);
+      // Don't remove guidance on the same day as a physical or timing increase.
+      const keep=previous?.response==='choice' && completed(last,previous) &&
+        result(last).quality==='clean' && last.fit!=='lighter' && !below(last);
+      const learned=!moved && pair.length===2 && pair.every(h=>shadow(h).response==='guided' &&
+        easySession(h) && result(h).quality==='clean' && !below(h)) &&
+        step===stepOf(previous) && coach===previous.coach && block.pairs===previous.pairs;
+      block.response=keep || learned ? 'choice' : 'guided';
+    }
     return {block,pace:step>=4 && !reduced,rounds:normal.sets};
+  }
+
+  function belowPace(block,result) {
+    return !!block?.pairs && result?.pairs?.some(n=>n<block.pairs || n*block.work<block.pairs*result.work);
   }
 
   // Count each logged day once, even when several movements were difficult.
@@ -816,6 +878,107 @@
       requests && spokenCount(requests,'отметка','отметки','отметок')+' «Хочу легче»',
     ].filter(Boolean).join(', ');
     return {summary,soft:since>=2};
+  }
+
+  // Two adjacent calendar windows. A day counts once, even if several exercises were hard.
+  function weekStats(entries) {
+    const stats={sessions:entries.length,hard:entries.filter(difficult).length,rated:0,clean:0,
+      rounds:0,scenes:0,boxingSeconds:0,counted:0,rate:null,lifts:new Map()};
+    let pairs=0,seconds=0;
+    for (const h of entries) {
+      for (const b of h.plan.blocks) {
+        const r=h.results.find(row=>row.id===b.id);
+        if (!r?.sets || (!b.reps && b.id!=='shadow-boxing')) continue;
+        if (r.quality) {
+          stats.rated++;
+          if (r.quality==='clean') stats.clean++;
+        }
+        if (b.id==='shadow-boxing') {
+          stats.rounds+=r.sets;
+          if (r.work) stats.boxingSeconds+=r.sets*r.work;
+          stats.scenes+=b.scenes?.slice(0,r.sets).filter(Boolean).length || 0;
+          if (!h.plan.reduced && r.work && r.pairs?.length && r.pairs.length===pairRounds(b,r.sets).length) {
+            pairs+=r.pairs.reduce((sum,n)=>sum+n,0);
+            seconds+=r.pairs.length*r.work;
+            stats.counted+=r.pairs.length;
+          }
+        } else if (!h.plan.reduced && r.quality==='clean' && r.sets===b.sets) {
+          const key=comparisonKey(h,b,r);
+          stats.lifts.set(key,{id:b.id,date:h.date,sets:r.sets,reps:totalReps(r),circuit:b.circuit});
+        }
+      }
+    }
+    if (seconds) stats.rate=pairs*60/seconds;
+    return stats;
+  }
+
+  function weekReport(state,asOf=todayKey()) {
+    const start=addDays(asOf,-6), priorStart=addDays(start,-7), next=addDays(asOf,1);
+    const past=pastSessions(state,next).filter(h=>h.plan?.daily && h.date>=priorStart);
+    const recent=past.filter(h=>h.date>=start);
+    const current=weekStats(recent), previous=weekStats(past.filter(h=>h.date<start));
+    const lifts=[...current.lifts].map(([key,row])=>({...row,previous:previous.lifts.get(key)}))
+      .sort((a,b)=>Number(!!b.previous)-Number(!!a.previous) || b.date.localeCompare(a.date));
+    const goal=goalOf(state);
+    const days=[];
+    if (state.month) {
+      for (let i=0;i<7;i++) {
+        const day=plan(state,addDays(next,i),asOf);
+        if (day.daily) days.push(day);
+      }
+    }
+    const latest=recent.at(-1), fatigue=recoveryLoad(recent,next);
+    const nextDay=state.month && !state.history.some(h=>h.date===asOf) ? plan(state,asOf,asOf) : null;
+    const first=nextDay?.daily ? nextDay : days[0];
+    const ratings=recent.flatMap(h=>h.results.filter(r=>r.sets && r.quality));
+    const concern=ratings.findLast(r=>r.quality!=='clean' && ratings.findLast(row=>row.id===r.id)===r);
+    const lastBox=recent.findLast(h=>h.kind==='boxing');
+    const shadow=lastBox?.plan.blocks.find(b=>b.id==='shadow-boxing');
+    const lastResult=lastBox?.results.find(r=>r.id==='shadow-boxing');
+    const topic=globalThis.RoundsCatalog.goals[goal];
+    const upcoming=nextDay?.daily ? [nextDay,...days] : days;
+    const box=upcoming.find(p=>p.kind==='boxing')?.blocks.find(b=>b.id==='shadow-boxing');
+    let advice=topic.tip;
+    let reason=topic.detail;
+    if (first?.reduced || fatigue) {
+      advice=fatigue?.soft && !difficult(latest) ? 'Возвращай объём постепенно.' : 'Начни с облегчённого занятия.';
+      reason=first?.reduced ? first.why : 'За семь дней — '+fatigue.summary+'.';
+    } else if (!latest) {
+      reason='Пока ориентируемся на твою цель. Запиши результат занятия, усилие и технику, чтобы получить персональный совет.';
+    } else if (concern) {
+      const item=globalThis.RoundsCatalog.items.find(i=>i.id===concern.id);
+      advice=concern.id==='shadow-boxing' ? 'Сначала отработай защиту в спокойном темпе.' : 'Проверь технику перед прибавкой.';
+      reason='В упражнении «'+item.name+'» '+(concern.quality==='lost'?'техника ухудшилась.':'были сбои.')+
+        ' Повтори движение с контролем и снова оцени технику.';
+    } else if (belowPace(shadow,lastResult)) {
+      advice='Удержи ровный темп без ускорения.';
+      reason='В бою с тенью хотя бы один раунд оказался ниже ориентира. Запиши пары в каждом ровном раунде.';
+    } else if (latest.fit==='dislike') {
+      advice='Проверь, подходит ли тебе цель программы.';
+      reason='Последнее занятие ты отметил как «Не моё». Выбор цели меняет частоту комплексов.';
+    } else if (current.hard) {
+      advice='Сохраняй запас и отмечай, как дался каждый подход.';
+      reason='На этой неделе были трудности. Сравни следующее выполнение с последней записью того же упражнения.';
+    } else if (box?.response==='choice' && shadow?.response==='guided') {
+      advice='В бою с тенью выбери ответ на действие соперника сам.';
+      reason='Два занятия с подсказками дались легко, техника сохранилась. Тренер назовёт ситуацию и оставит решение тебе.';
+    } else if (recent.length>=2 && recent.slice(-2).every(easySession)) {
+      const strength=upcoming.find(p=>p.kind==='strength');
+      const lift=!strength?.reduced && strength?.blocks.find(b=>b.reps && (b.advanced || b.addedSet || b.increased));
+      reason='Два последних занятия дались легко. ';
+      if (lift && (goal==='strength' || goal==='general')) {
+        const item=globalThis.RoundsCatalog.items.find(i=>i.id===lift.id);
+        advice='Сохрани технику в упражнении «'+item.name+'».';
+        const change=lift.advanced?'новый вариант':lift.addedSet?(lift.circuit?'больше кругов':'больше подходов'):'больше повторов';
+        reason+='На ближайшей силовой тренировке '+change+' — '+lift.sets+' × '+lift.reps+(item.side?' на сторону':'')+'.';
+      } else if (box?.response && shadow && (box.sets>shadow.sets || box.work>shadow.work) && goal!=='strength') {
+        advice='Сохрани ровный темп до конца последнего раунда.';
+        reason+='В следующем бою с тенью объём вырастет с '+shadow.sets+' × '+shadow.work+' с до '+box.sets+' × '+box.work+' с.';
+      } else {
+        reason+='Для прибавки в конкретном упражнении нужны два лёгких выполнения одного задания.';
+      }
+    }
+    return {start,asOf,priorStart,next,end:addDays(asOf,7),current,previous,lifts,goal,days,advice,reason};
   }
 
   // A light practice day between main sessions must not consume this request.
@@ -872,7 +1035,8 @@
       (!resetStrength || h.date>check.date || (!check.after && h.date===check.date)));
     const next = addDays(date,box ? 1 : 2);
     const returning = pause || (restart>=0 && (!check || check.date<history[0].date));
-    const schedule = {next,reduced,soft,repeats,moved,box,daily:true,level,check,limits,returning,hold:state.keepVariantOn===date};
+    const schedule = {next,reduced,soft,repeats,moved,box,daily:true,level,check,limits,returning,hold:state.keepVariantOn===date,
+      goal:goalOf(state),date};
     if (box) schedule.shadow = boxingDose(history,schedule,state.checks);
     else {
       schedule.targets = measuredTargets(check,past,reference);
@@ -907,7 +1071,7 @@
     for (const {id} of slots) {
       if (limits.get(id)===0) note+=' Пропускаем упражнение «'+byId.get(id).name+'».';
     }
-    return {...card,kind:day.kind,daily:true,month:state.month,number:day.number,
+    return {...card,kind:day.kind,daily:true,month:state.month,number:day.number,goal:schedule.goal,
       why:(moved ? 'Пропущенное занятие перенесено. ' : '')+note};
   }
 
@@ -931,6 +1095,7 @@
       const base = byId.get(id);
       if (!base) return null;
       const item = {...base,...slot,id,target};
+      if (schedule.goal==='strength' && slot.id==='bell-row') item.rest=120;
       if (slot.selected) {
         item.slot = slot.id;
         item.adapted = id!==(target?.id || slot.id);
@@ -1086,7 +1251,10 @@
       if (block.coach && !plan.reduced) {
         phase.coaching = coachRound(block,set,plan.date);
         const before = phases.at(-1);
-        if (before && before.kind!=='work') before.nextTopic=phase.coaching.topic;
+        if (before && before.kind!=='work') {
+          before.nextTopic=phase.coaching.topic;
+          if (phase.coaching.response) before.nextResponse=phase.coaching.response;
+        }
       }
       if (circuit) {
         phase.circuit = true;
@@ -1168,7 +1336,9 @@
 
   function phaseAnnouncement(phase, item, block, seconds = phase?.seconds) {
     if (!phase) return 'Тренировка завершена.';
-    const topic = phase.nextTopic ? ' Дальше — '+globalThis.RoundsCatalog.coach.cues[phase.nextTopic]+'.' : '';
+    const cues=globalThis.RoundsCatalog.coach?.cues;
+    const topic = phase.nextTopic ? ' Дальше — '+cues[phase.nextTopic]+'.'+
+      (phase.nextResponse?' '+cues[phase.nextResponse]+'.':'') : '';
     if (phase.kind === 'rest') return 'Отдых. ' + spokenTime(seconds) + '.' + topic;
 
     const preparing = phase.kind === 'transition';
@@ -1176,7 +1346,7 @@
       ? spokenCount(block.reps, 'повторение', 'повторения', 'повторений') + (item.side ? ' на каждую сторону' : '')
       : spokenTime(preparing ? block.work : seconds);
     if (block.window) dose += '. На подход ' + spokenTime(block.window);
-    if (block.pairs) dose += '. Ориентир — ' + pairCount(block.pairs);
+    if (block.pairs && !phase.coaching?.response) dose += '. Ориентир — ' + pairCount(block.pairs);
     if (preparing) return 'Дальше — ' + item.name + '. ' + dose + '. ' +
       (item.cue && phase.set===1 ? item.cue+'. ' : '') + 'На подготовку ' + spokenTime(seconds) + '.' + topic;
 
@@ -1188,5 +1358,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

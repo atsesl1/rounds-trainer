@@ -173,11 +173,14 @@
       const after = phases[index + 1];
       lead.textContent = working || mode==='paused' ? '' : 'После сигнала';
       const task = phase.kind==='work' ? phase.coaching : after?.coaching;
+      exercise.classList.toggle('is-situation',working && !!task?.response);
       exercise.textContent = task?.title || item.name;
       const reps = block.reps ? block.reps + ' повт.' + (item.side ? ' на сторону' : '') + ' · ' : '';
       const upcoming = !working && after?.kind==='work' && phase.kind!=='work' ? label(after)+' · ' : '';
-      dose.textContent = upcoming + reps + (block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs)+' · ' : '') +
-        (task ? item.name+' · ' : '') + item.load;
+      const hint = task?.response ? RoundsCatalog.coach.cues[task.response] :
+        block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs) : '';
+      dose.textContent = upcoming + reps + (hint ? hint+' · ' : '') +
+        (task && !task.response ? item.name+' · ' : '') + item.load;
       next.hidden = !working;
       next.querySelector('strong').textContent = !after ? 'Завершение тренировки'
         : after.id !== phase.id ? items.get(after.id).name : label(after);

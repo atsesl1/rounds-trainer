@@ -985,6 +985,130 @@
     "change:hold-march": [
       5115234,
       27565
+    ],
+    "coach:guided": [
+      5142799,
+      19745
+    ],
+    "coach:choice": [
+      5162544,
+      20940
+    ],
+    "coach:pressure": [
+      5183484,
+      17719
+    ],
+    "coach:distance": [
+      5201203,
+      18681
+    ],
+    "coach:corner": [
+      5219884,
+      17494
+    ],
+    "coach:defence": [
+      5237378,
+      19062
+    ],
+    "coach:exchange": [
+      5256440,
+      16687
+    ],
+    "coach:feint": [
+      5273127,
+      21721
+    ],
+    "coach:closes": [
+      5294848,
+      22413
+    ],
+    "coach:rush": [
+      5317261,
+      24020
+    ],
+    "coach:follows": [
+      5341281,
+      22045
+    ],
+    "coach:retreats": [
+      5363326,
+      20177
+    ],
+    "coach:stops": [
+      5383503,
+      23651
+    ],
+    "coach:openSide": [
+      5407154,
+      23564
+    ],
+    "coach:ropes": [
+      5430718,
+      15172
+    ],
+    "coach:leftOpen": [
+      5445890,
+      15716
+    ],
+    "coach:rightOpen": [
+      5461606,
+      15808
+    ],
+    "coach:incomingJab": [
+      5477414,
+      20305
+    ],
+    "coach:incomingTwo": [
+      5497719,
+      23183
+    ],
+    "coach:flurry": [
+      5520902,
+      25319
+    ],
+    "coach:counters": [
+      5546221,
+      22817
+    ],
+    "coach:covers": [
+      5569038,
+      20246
+    ],
+    "coach:misses": [
+      5589284,
+      23599
+    ],
+    "coach:fake": [
+      5612883,
+      22657
+    ],
+    "coach:waits": [
+      5635540,
+      20923
+    ],
+    "coach:comesBack": [
+      5656463,
+      26006
+    ],
+    "coach:keepGuard": [
+      5682469,
+      18658
+    ],
+    "coach:stepJab": [
+      5701127,
+      23452
+    ],
+    "coach:guardSide": [
+      5724579,
+      26642
+    ],
+    "coach:reset": [
+      5751221,
+      16429
+    ],
+    "coach:parry": [
+      5767650,
+      24887
     ]
   }
 }

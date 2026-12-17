@@ -28,7 +28,7 @@
     if (phase.kind === 'rest') return ['rest', 'time:' + phase.seconds];
     const name = 'name:' + item.id;
     const dose = block.reps ? ['reps:' + block.reps] : ['time:' + block.work];
-    if (block.pairs) dose.push('target','pairs:' + block.pairs);
+    if (block.pairs && !phase.coaching?.response) dose.push('target','pairs:' + block.pairs);
     if (item.side && block.reps) dose.push('per-side');
     if (block.window) dose.push('time:' + block.window);
     if (phase.kind === 'transition') {
@@ -65,6 +65,7 @@
       const item = items.get(phase.id), block = blocks.get(phase.id);
       const boundary = {at, tone: phase.kind === 'work' ? 784 : 523, clips:phaseClips(phase, block, item)};
       if (phase.nextTopic) boundary.clips.push('next','coach:'+phase.nextTopic);
+      if (phase.nextResponse) boundary.clips.push('coach:'+phase.nextResponse);
       cues.push(boundary);
       for (const event of phase.coaching?.events || []) {
         cues.push({at:at+event.at, clips:['coach:'+event.key]});
