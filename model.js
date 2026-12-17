@@ -126,13 +126,13 @@
     return {id: item.id, sets, reps: 0, work, rest, seconds: work * sets + rest * (sets - 1), reason: ''};
   }
 
-  // A new set shares the previous work across more efforts, with a small increase in total reps.
-  function spreadReps(block) {
+  function spreadReps(block, allowSameTotal=false) {
     const total = block.sets * block.reps;
-    const next = Math.floor(total / (block.sets + 1)) + 1;
-    // At three sets of four, four sets of three preserve the work on each side.
-    if (block.sets===3 && block.reps===4 && block.id==='staggered-deadlift') return 3;
-    return next*(block.sets+1)<=1.25*total ? next : 0;
+    const sets = block.sets + 1;
+    const next = Math.floor(total / sets) + 1;
+    if (next*sets<=1.25*total) return next;
+    // A single station can first redistribute its work (1×6 → 2×3 or 3×4 → 4×3).
+    return allowSameTotal && total%sets===0 ? total/sets : 0;
   }
 
   function easySession(h) {
@@ -295,7 +295,7 @@
         previous===latest && easy(latest) &&
         (!circuit || sets===block.sets && sets>=2) &&
         (circuit && !rated || easy(repeats.at(-2)))) {
-      const next = spreadReps(block);
+      const next = spreadReps(block,partial || !!item.window);
       if ((!circuit || partial) && next && sets<cap && !schedule.addedSet && !schedule.raisedReps &&
           (reps>=max || !circuit && (sets<item.sets || sets<3 && reps>=5))) {
         sets++;
