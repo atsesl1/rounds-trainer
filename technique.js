@@ -5,20 +5,24 @@
   function create(host, item, phaseTime) {
     const base = './technique/' + encodeURIComponent(item.id);
     const boxing = item.id === 'shadow-boxing';
-    const practice = boxing && host.classList.contains('clip');
+    const lift = item.group === 'strength' && RoundsCatalog.strengthSteps?.[item.id];
+    const practice = (boxing && host.classList.contains('clip')) ||
+      (!!lift && (host.classList.contains('clip') || host.classList.contains('plan-technique')));
     host.innerHTML = '<button type="button" class="technique-frame"><video muted playsinline preload="none" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>'
       + '<span class="technique-action" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M4 3h3v10H4zm5 0h3v10H9z"/></svg>'
       + '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5M3 8a7.2 7.2 0 1 1 1.3 6.5"/></svg>'
+      + '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="m8 4 12 8-12 8V4Z"/></svg>'
       + '<span></span></span></button>'
-      + (practice ? '<div class="boxing-steps" role="group" aria-label="Стоп-кадры связки"></div>'
+      + (practice ? '<div class="boxing-steps" role="group" aria-label="Стоп-кадры '+(boxing?'связки':'упражнения')+'"></div>'
         + '<div class="boxing-hint">Нажми на слово для стоп-кадра</div>'
-        : boxing ? '<div class="boxing-steps" aria-hidden="true"></div>' : '')
+        : boxing || lift ? '<div class="boxing-steps" aria-hidden="true"></div>' : '')
       + '<p class="technique-description sr-only"></p>';
     const button = host.querySelector('button');
     let video = host.querySelector('video'), queued = null;
     const caption = host.querySelector('.technique-action span'), description = host.querySelector('p');
     const strip = host.querySelector('.boxing-steps');
     button.classList.toggle('is-boxing', boxing);
+    button.classList.toggle('is-strength', !!lift);
     description.id = 'movement-description-' + (++descriptionId);
     description.textContent = item.tip;
     button.setAttribute('aria-describedby', description.id);
@@ -29,17 +33,24 @@
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     const position = () => Math.max(0, phaseTime() - signal.at);
     const movie = film => './technique/box-' + film + '.mp4';
+    // A march alternates legs and a regular boxing preview contains two pairs.
+    const cycle = lift ? Math.round(item.secondsPerRep * 30) : 90;
     let steps = [], active = -1;
     const instruction = () => steps.length ? steps.map(([,word])=>word).join(', ') + '. ' + tip : tip;
 
     function showSteps(film) {
-      steps = RoundsCatalog.coach.steps[film] || [];
+      steps = lift ? lift.map(([seconds,word])=>[Math.round(seconds*30),word]) : RoundsCatalog.coach.steps[film] || [];
       active = -1;
       strip.innerHTML = steps.map(([,word])=>practice
         ? '<span><button type="button">'+word+'</button></span>'
         : '<span>'+word+'</span>').join('');
       if (practice) {
-        const {frames} = RoundsCatalog.coach.practice[film];
+        // Show the approach and the held position separately on paused lifts.
+        const frames = lift ? steps.map(([end],i)=>{
+          if (steps.length===3 && i===0) return Math.floor(end*2/3);
+          if (steps.length===3 && i===1) return Math.floor((steps[0][0]+end)/2);
+          return end-1;
+        }) : RoundsCatalog.coach.practice[film].frames;
         strip.querySelectorAll('button').forEach((step,i) => {
           step.onclick = () => {
             if (video.error) return;
@@ -47,7 +58,8 @@
             stopped = true;
             video.pause();
             // Seek inside the selected frame, away from rounding at its edge.
-            video.currentTime = (frames[i] + .5)/30;
+            const stepStart = lift && video.duration>item.secondsPerRep*1.5 && video.currentTime>=item.secondsPerRep ? cycle : 0;
+            video.currentTime = (stepStart + frames[i] + .5)/30;
             markStep(video.currentTime);
             label('Смотреть дальше', 'Продолжить');
           };
@@ -58,8 +70,7 @@
 
     function markStep(time) {
       if (!steps.length) return;
-      // The regular preview contains two 90-frame pairs.
-      const frame = Math.floor(time*30 + .001) % 90;
+      const frame = Math.floor(time*30 + .001) % cycle;
       const next = video.ended || time<0 || time>=video.duration ? -1 : steps.findIndex(([end])=>frame<end);
       if (next === active) return;
       const previous = strip.children[active], current = strip.children[next];
@@ -73,8 +84,9 @@
     }
 
     // A timed instruction overrides this loop. Each specific answer plays once.
-    video.loop = !reduced() && (practice || (!!phaseTime && (item.group==='sport' || item.group==='warmup')));
-    if (practice) {
+    video.loop = !reduced() && (practice || (!!phaseTime && (!!lift || item.group==='sport' || item.group==='warmup')));
+    if (lift) showSteps();
+    if (boxing && practice) {
       const options = document.createElement('div');
       options.className = 'boxing-practice';
       options.setAttribute('role','group');
@@ -101,7 +113,8 @@
     function label(text, short = text) {
       if (button.getAttribute('aria-label') === text + ' · ' + name) return;
       button.classList.toggle('is-playing', text === 'Остановить показ');
-      button.classList.toggle('is-replay', !!signal && text === 'Повторить показ');
+      button.classList.toggle('is-replay', !!(signal || lift) && text === 'Повторить показ');
+      button.classList.toggle('is-resume', !!lift && (text === 'Смотреть дальше' || text === 'Смотреть технику'));
       caption.textContent = short;
       button.setAttribute('aria-label', text + ' · ' + name);
     }
@@ -117,7 +130,9 @@
       if (closed || (automatic && (document.hidden || stopped || reduced()))) return;
       if (boxing && !signal && !steps.length) showSteps('two');
       const owner = ++request;
-      if (video.getAttribute('src') !== source || video.error) video.src = source;
+      // Discard a failed media buffer while retaining the same offline file.
+      if (video.error && video.getAttribute('src') === source) source = source.split('#')[0] + '#retry-' + owner;
+      if (video.getAttribute('src') !== source) video.src = source;
       if (video.ended && (!signal || replay)) video.currentTime = 0;
       label(!video.paused && video.readyState >= 2 ? 'Остановить показ' : 'Загрузка…');
       video.play().catch(error => {
@@ -133,12 +148,14 @@
     // The workout clock owns the cue. A seek or a return from the lock screen may
     // land in the middle of a combination or after its one and only repetition.
     function align() {
-      if (!signal || stopped || replay || signal.film === 'stance' || !Number.isFinite(video.duration) || !video.duration) return;
-      const offset = position();
-      const target = signal.loop ? offset % video.duration : Math.min(offset, video.duration);
+      if (!signal && (!lift || !phaseTime || reduced())) return;
+      if (stopped || replay || signal?.film === 'stance' || !Number.isFinite(video.duration) || !video.duration) return;
+      const offset = signal ? position() : Math.max(0,phaseTime());
+      const looping = !signal || signal.loop;
+      const target = looping ? offset % video.duration : Math.min(offset, video.duration);
       const delta = Math.abs(video.currentTime - target);
-      if (!video.seeking && delta > .12 && (!signal.loop || video.duration - delta > .12)) video.currentTime = target;
-      if (!signal.loop && offset >= video.duration) {
+      if (!video.seeking && delta > .12 && (!looping || video.duration - delta > .12)) video.currentTime = target;
+      if (!looping && offset >= video.duration) {
         if (!video.paused) video.pause();
         markStep(-1);
         label('Повторить показ', 'Повторить');
@@ -212,7 +229,8 @@
         markStep(frame.mediaTime);
         callback = v.requestVideoFrameCallback(follow);
       }
-      if (boxing) v.ontimeupdate = () => {
+      if (boxing || lift) v.ontimeupdate = () => {
+        if (lift && phaseTime && !v.paused && !document.hidden) align();
         if (!v.requestVideoFrameCallback || v.paused) markStep(v.currentTime);
       };
       video.onloadedmetadata = align;
@@ -238,7 +256,8 @@
     }
     listen();
     button.onclick = () => {
-      stopped = !video.paused && !video.ended;
+      // WebKit can leave paused=false after a failed load. Retry on the first tap.
+      stopped = !video.error && !video.paused && !video.ended;
       if (stopped) video.pause();
       else {
         replay = !!signal && (video.ended || reduced() || (!signal.loop && position() >= video.duration));
