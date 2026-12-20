@@ -185,8 +185,9 @@
       exercise.textContent = task?.title || item.name;
       const reps = block.reps ? block.reps + ' повт.' + (item.side ? ' на сторону' : '') + ' · ' : '';
       const upcoming = !working && after?.kind==='work' && phase.kind!=='work' ? label(after)+' · ' : '';
+      const leadFoot = working && item.id==='line-step' ? (phase.set%2 ? 'Начни с правой ноги' : 'Начни с левой ноги') : '';
       const hint = task?.response ? RoundsCatalog.coach.cues[task.response] :
-        block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs) : '';
+        block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs) : leadFoot;
       dose.textContent = upcoming + reps + (hint ? hint+' · ' : '') +
         (task && !task.response ? item.name+' · ' : '') + item.load;
       next.hidden = !working;
