@@ -755,12 +755,25 @@
     return {topic,title:cues[topic],events};
   }
 
-  function coachInstruction(phase,seconds) {
+  function coachSignal(phase,seconds) {
     const round = phase.coaching;
-    if (!round || seconds<=5) return '';
+    if (!round) return null;
     const elapsed = phase.seconds-seconds;
-    const last = round.events.findLast(e=>e.at<=elapsed);
-    return last && elapsed-last.at<(last.key==='burst'?10:5) ? last.text : '';
+    const last = seconds>5 && round.events.findLast(e=>e.at<=elapsed);
+    const event = last && elapsed-last.at<(last.key==='burst'?10:5) ? last : null;
+    const key = event?.key || (!round.response && elapsed<5 ? round.topic : '');
+    const films = globalThis.RoundsCatalog.coach.films;
+    const film = round.response==='choice' ? 'stance' : films[key] || 'stance';
+    const signal = {text:event?.text || '', film, at:event?.at || 0, loop:film==='stance' || film==='burst'};
+    if (round.response!=='choice' && seconds>5) {
+      const soon = round.events.find(e=>e.at>elapsed && e.at<=elapsed+3 && e.at<phase.seconds-5);
+      if (soon && films[soon.key] && films[soon.key]!=='stance') signal.prepare=films[soon.key];
+    }
+    return signal;
+  }
+
+  function coachInstruction(phase,seconds) {
+    return coachSignal(phase,seconds)?.text || '';
   }
 
   function boxingDose(history, schedule, checks) {
@@ -1358,5 +1371,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

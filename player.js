@@ -136,19 +136,27 @@
       return (group === 'sport' ? 'Раунд ' : 'Подход ') + phase.set + ' из ' + phase.sets;
     }
 
+    function elapsedMs(now = Date.now()) {
+      return media ? media.position() * 1000 : mode === 'paused' ? pausedAt : now - startedAt;
+    }
+
+    function phaseTime() {
+      return (elapsedMs() - (ends[index - 1] || 0)) / 1000;
+    }
+
     function showTechnique(item) {
       if (technique.hidden) return;
       if (item.id !== demoId) {
         const hadFocus = technique.contains(document.activeElement);
         demo?.close();
-        demo = RoundsTechnique.create(technique, item);
+        demo = RoundsTechnique.create(technique, item, phaseTime);
         demoId = item.id;
         demoPending = true;
         if (hadFocus) technique.querySelector('button').focus({preventScroll:true});
       }
       if (mode === 'running' && !document.hidden && demoPending) {
         demoPending = false;
-        demo.play(true);
+        if (!phases[index].coaching) demo.play(true);
       }
     }
 
@@ -173,7 +181,7 @@
       const after = phases[index + 1];
       lead.textContent = working || mode==='paused' ? '' : 'После сигнала';
       const task = phase.kind==='work' ? phase.coaching : after?.coaching;
-      exercise.classList.toggle('is-situation',working && !!task?.response);
+      exercise.classList.toggle('is-coached',working && !!task);
       exercise.textContent = task?.title || item.name;
       const reps = block.reps ? block.reps + ' повт.' + (item.side ? ' на сторону' : '') + ' · ' : '';
       const upcoming = !working && after?.kind==='work' && phase.kind!=='work' ? label(after)+' · ' : '';
@@ -259,7 +267,7 @@
       clearTimeout(timeout);
       if (mode !== 'running' && mode !== 'paused') return;
       const now = Date.now(), previous = index;
-      const elapsed = media ? media.position() * 1000 : mode === 'paused' ? pausedAt : now - startedAt;
+      const elapsed = elapsedMs(now);
       const nextIndex = ends.findIndex(end => elapsed < end);
       if (nextIndex === -1) {
         // The media file includes a short finish announcement after the last interval.
@@ -281,10 +289,14 @@
       timer.textContent = clock(seconds);
       fill.style.transform = 'scaleX(' + seconds / phase.seconds + ')';
       const pace = RoundsModel.paceInstruction(phase, seconds);
-      const cue = RoundsModel.coachInstruction(phase,seconds);
-      if (phase.coaching) {
+      const signal = RoundsModel.coachSignal(phase,seconds);
+      const cue = signal?.text || '';
+      if (signal) {
         const title = cue || phase.coaching.title;
         if (exercise.textContent!==title) exercise.textContent = title;
+        if (mode==='running' && !document.hidden) {
+          demo.sync(signal, title);
+        }
       }
       const side = pace || RoundsModel.sideInstruction(phase, item, seconds, false) ||
         (phase.kind==='transition' && phase.set===1 && item.cue) || '';

@@ -67,6 +67,43 @@ globalThis.RoundsCatalog = {
       keepGuard:'Держи защиту', stepJab:'Короткий шаг и джеб', guardSide:'Закройся и уйди в сторону',
       reset:'Вернись в стойку', parry:'Закройся и ответь джебом',
     },
+    // Only the athlete's actions have films. Opponent cues never give away a response.
+    films:{
+      keepGuard:'stance', reset:'reset', back:'back', angle:'angle', guardSide:'guardSide',
+      stepJab:'stepJab', doubleJab:'doubleJab', left:'left', right:'right', side:'left',
+      parry:'parry', cover:'cover', two:'two', jab:'jab',
+      slipL:'slipL', slipR:'slipR', reply:'two', three:'three', four:'four', escape:'escape',
+      change:'change', returnL:'returnL', returnR:'returnR', block:'block', burst:'burst', steady:'two',
+      rhythm:'two', feet:'stance', guard:'reset', breathe:'two', balance:'stance', relax:'stance',
+      range:'jab', exit:'escape', move:'change', counter:'returnL', series:'three', defend:'block',
+    },
+    // End frames (exclusive) at 30 fps, from tools/boxing_motion.py. No strike
+    // stays highlighted once both hands are back in the neutral guard.
+    steps:{
+      jab:[[33,'Джеб'],[62,'В защиту']],
+      two:[[36,'Джеб'],[65,'Правый']],
+      doubleJab:[[38,'Джеб'],[68,'Джеб']],
+      three:[[30,'Джеб'],[54,'Правый'],[80,'Левый']],
+      four:[[25,'Джеб'],[44,'Правый'],[63,'Левый'],[86,'Правый']],
+      cover:[[56,'Блок'],[76,'В стойку']],
+      guardSide:[[24,'Блок'],[49,'Шаг вбок']],
+      angle:[[39,'Джеб'],[63,'Шаг вбок']],
+      escape:[[26,'Джеб'],[49,'Правый'],[73,'Шаг назад']],
+      stepJab:[[23,'Шаг'],[46,'Джеб']],
+      slipL:[[43,'Уклон влево'],[67,'В стойку']],
+      slipR:[[43,'Уклон вправо'],[67,'В стойку']],
+      returnL:[[30,'Уклон влево'],[56,'Джеб'],[82,'Правый']],
+      returnR:[[30,'Уклон вправо'],[56,'Джеб'],[82,'Правый']],
+      block:[[30,'Блок'],[56,'Джеб'],[82,'Правый']],
+      parry:[[33,'Блок'],[63,'Джеб']],
+      change:[[39,'Влево'],[63,'Вправо']],
+    },
+    // Each frame is the clearest pose for its label, in order, at the same 30 fps.
+    practice:{
+      two:{title:'Двойка', frames:[22,50]},
+      block:{title:'С блоком', frames:[19,44,67]},
+      returnL:{title:'С уклоном', frames:[19,44,67]},
+    },
     // Each line pairs an imagined event with one possible response for the guided stage.
     scenes:{
       pressure:[['closes','back'],['rush','angle'],['follows','guardSide']],
@@ -317,7 +354,7 @@ globalThis.RoundsCatalog = {
     },
     {
       id: 'shadow-boxing', group: 'sport', name: 'Бой с тенью', load: 'Без веса',
-      tip: 'Оставь гантели на полу. Слегка выставь одну стопу вперёд. Переноси вес с ноги на ногу и поочерёдно выпрямляй руки перед собой в воздух. Держи плечи свободно, темп умеренный.',
+      tip: 'Оставь гантели на полу. В ролике левая нога впереди. Оранжевая перчатка показывает джеб левой рукой, синяя — прямой удар правой. После удара возвращай руку к лицу. Держи плечи свободно, темп умеренный.',
       why: 'Движения рук и ног складываются в один ритм. Непрерывная работа в течение раунда тренирует координацию и выносливость.',
       demo: 'https://ca.physitrack.com/home-exercise-video/shadow-boxing---version-2',
       work: 45, min: 1, max: 3, sets: 2, rest: 30,
