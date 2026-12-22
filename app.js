@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {max:['Максимум отжиманий'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -79,7 +79,8 @@
         (p.restart!==undefined && typeof p.restart!=='boolean') ||
         typeof p.title!=='string' || typeof p.why!=='string' || !inRange(p.minutes,0,30) ||
         !inRange(p.seconds,0,1800) || !inRange(p.transition,0,1800) || !Array.isArray(p.blocks) ||
-        p.blocks.length!==ids.size) return false;
+        p.blocks.length!==ids.size || (p.omitted!==undefined && (!Array.isArray(p.omitted) ||
+          !p.omitted.every(id=>byId.has(id) && M.weighted(byId.get(id)) && !ids.has(id))))) return false;
     const shadow=p.blocks.find(b=>b?.id==='shadow-boxing');
     const counted=h.results.find(r=>r.pairs);
     if (counted && counted.pairs.length!==(Array.isArray(shadow?.scenes) ?
@@ -100,6 +101,8 @@
         inRange(b.testGoal,1,b.id==='shadow-boxing'?M.maxBoxStep:b.id==='pushup'?15:byId.get(b.id).max))) &&
       ((b.maxDate===undefined && b.maxReps===undefined) || (validKey(b.maxDate) && b.maxDate<=p.date &&
         !b.testDate && C.progressions['knee-pushup'].includes(b.id) && inRange(b.maxReps,1,200))) &&
+      (b.liftMax===undefined || M.weighted(byId.get(b.id)) && validKey(b.liftMax?.date) &&
+        b.liftMax.date<=p.date && inRange(b.liftMax.count,3,200)) &&
       (b.increase===undefined || b.increased && inRange(b.increase,1,3)) &&
       ['pace','circuit','relax','increased','addedSet','advanced'].every(key=>b[key]===undefined || typeof b[key]==='boolean') &&
       (!b.circuit || b.sets<=(p.daily?M.maxDailyCircuits:2)) && (b.window===undefined || b.window===b.work) &&
@@ -229,11 +232,12 @@
       b.pairs?'в ровном раунде — '+M.pairCount(b.pairs):'', b.pace?'Смена темпа по сигналу':'',
       b.id==='shadow-boxing' && b.sets>1?'отдых '+length(b.rest).replace(' ','\u00a0'):'',
       b.addedSet?'Всего '+b.sets*b.reps+' повт.':b.increased?(b.increase?'На '+b.increase+' повтора больше':'На 1 повтор больше'):
-        tested?'По проверке от '+shortDate(b.testDate):''].filter(Boolean).join(' · ');
+        b.liftMax?'Максимум · '+b.liftMax.count:tested?'По проверке от '+shortDate(b.testDate):''].filter(Boolean).join(' · ');
     return '<div class="exercise-card"><button type="button" class="block-row" data-demo="'+esc(item.id)+'" aria-expanded="false" aria-label="Показать технику · '+esc(item.name)+' · '+esc(count+' '+extra)+'">'
       + '<span class="row-index">'+String(index+1).padStart(2,'0')+'</span><span class="block-title">'+esc(item.name)+(extra?'<small>'+esc(cap(extra))+'</small>':'')+'</span>'
       + '<span class="row-dose">'+esc(count)+'</span><span class="row-play">'+icon('play','demo-play')+icon('down','demo-collapse')+'</span></button>'
       + '<div class="plan-technique" hidden><div class="clip"></div><p class="clip-load">'+esc(item.load)+' · '+esc(dose(item,b))+'</p><p>'+esc(item.tip)+'</p>'
+      + (state && M.weighted(item)?'<a class="text-btn" href="#max/'+item.id+'">'+(b.liftMax?'Изменить максимум':'Указать максимум')+icon('right')+'</a>':'')
       + '<details class="sources"><summary>Зачем это упражнение '+icon('down')+'</summary><p>'+esc(item.why)+'</p>'+previous
       + (b.reason?'<p>'+esc(b.reason)+'</p>':'')+(b.limit&&typeof b.limit==='string'?'<p>'+esc(b.limit)+'</p>':'')
       + (b.rest&&b.sets>1?'<p>Отдых между '+(item.group==='sport'?'раундами':'подходами')+' — '+length(b.rest)+'.</p>':'')
@@ -285,7 +289,7 @@
   function scheduledDate(s) {
     if (!s.known.length && !s.history.length) return localToday();
     const p=M.plan(s,localToday());
-    return p.kind==='strength' && !s.history.some(h=>h.date===p.date) ? p.date : p.nextStrength;
+    return (p.kind==='strength' || p.omitted) && !s.history.some(h=>h.date===p.date) ? p.date : p.nextStrength;
   }
   function currentMonth(s) {
     const month = s && M.monthSchedule(s);
@@ -339,10 +343,10 @@
       +'<p>Записывай пары только в ровных раундах. Если дважды удержишь темп с запасом, ориентир может вырасти на одну или две пары. Если хотя бы в одном раунде пар меньше цели, прибавку отложим. При успешной повторной проверке сохраняем освоенные раунды и отдых.</p>'
       +'<p><strong>Голосовой тренер.</strong> Уже во втором раунде представь соперника. Сначала тренер называет ситуацию и через три секунды подсказывает ответ. После двух полных лёгких занятий с чистой техникой ты сможешь выбирать ответ сам. Если в тот же день растёт нагрузка, подсказки пока останутся. При сбоях вернём подсказки. В разгрузку ситуаций нет.</p>'
       +'<p>Когда восемь раундов даются легко и темп освоен, вместо подсчёта пар появятся разные задания. Затем команды станут более частыми, добавятся короткие ускорения и связки. Время раундов и отдыха останется прежним.</p>'
-      +'<p><strong>Сила.</strong> Из теста берём 40–50% меньшего результата каждого движения. Если знаешь свой максимум от пола за один подход, можно начать с 40% от него без теста. Для гирь и гантелей учитываем их собственные результаты.</p>'
+      +'<p><strong>Сила.</strong> Из теста берём 40–50% меньшего результата каждого движения. В разделе «Мои максимумы» можно указать чистые повторы за один подход без таймера. Начнём с 40% результата для конкретного варианта и веса.</p>'
       +'<p>С указанным максимумом первые девять полных силовых занятий отводим на подбор нагрузки. После одного чистого выполнения с запасом 4+ добавим от одного до трёх повторов, позже по одному. При запасе 2–3 сохраним объём. Сложный вариант можно получить уже после двух чистых выполнений с запасом, когда достигнут предел повторов.</p>'
       +'<p>Без максимума прибавляем повтор или подход после двух лёгких выполнений одного задания. Для дополнительного круга все станции должны даваться легко, а тяга или отжимания дважды достичь предела. Всего до шести кругов.</p>'
-      +'<p>На верхней границе появятся паузы, медленное опускание и работа каждой стороной отдельно. В длинной круговой тренировке новый вариант сначала займёт только первые три круга. Незнакомое движение можно отложить.</p>'
+      +'<p>На верхней границе появятся паузы, медленное опускание и работа каждой стороной отдельно. В длинной круговой тренировке новый вариант сначала займёт первые два или три круга. Незнакомое движение можно отложить.</p>'
       +'<p><strong>Техника.</strong> Если иногда сбивался, повторим задание. При потере техники снизим нагрузку.</p>'
       +'<p><strong>Разгрузка.</strong> Если было тяжело, не удалось закончить или ты выбрал «Хочу легче», снизим нагрузку. После двух таких занятий за семь дней оставим по одному подходу, кругу или раунду. Два полных занятия подряд без трудностей вернут часть нагрузки. После четырёх вернём рабочий объём. На четвёртой неделе действуют те же правила.</p>'
       +'<p>Из пособий взяты упражнения, методы и принципы самоконтроля. Ежедневное чередование и правила прибавки выбраны для «Раундов».</p>'+references(C.monthRefs)+'</details>'
@@ -365,7 +369,8 @@
       const format = circuit ? (circuit.sets===1 ? '1 круг' : '2 круга') : roundCount(p);
       return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(r.name)+'</strong>'+focus
         + '<span class="dose">'+length(p.seconds)+' · '+format+(chosen?' · Выбран':'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
-        + '<div class="routine-body">'+routineMethod(r)+'<h3 class="routine-subtitle">Порядок упражнений</h3>'+exerciseList(p)
+        + '<div class="routine-body">'+routineMethod(r)+'<h3 class="routine-subtitle">Порядок упражнений</h3>'
+        + (p.omitted?'<p class="plan-note">'+esc(p.why)+'</p>':'')+exerciseList(p)
         + (chosen?'':'<form class="routine-form" data-routine="'+esc(r.id)+'">'+confirm+'<button class="button" type="submit">'+(active?'Выбрать вместо программы':'Выбрать комплекс')+' '+icon('check')+'</button></form>')+'</div></details>';
     }
     const group = (title, routines) => '<section class="routine-group"><h2>'+title+'</h2><div class="routine-list">'+routines.map(routineCard).join('')+'</div></section>';
@@ -423,7 +428,7 @@
     const doneToday = month && logged && activeDay===now;
     const meta = [logged?'Записано':program,date,!doneToday && p.seconds && length(p.seconds)].filter(Boolean).join('\u00a0· ');
     const note = p.month && p.routine ? '<p class="plan-note"><strong>'+lessonNumber(p)+'.</strong> '+esc(p.why)+'</p>'
-      : p.reduced && !p.month ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
+      : (p.reduced || p.omitted) && !p.month ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
     let next = '';
     if (doneToday) {
       const nextDate = nextLesson(month);
@@ -461,7 +466,7 @@
     const books = auto ? '<div><a class="text-btn" href="#month">Открыть программу по книгам '+icon('right')+'</a></div>' : '';
     const title = doneToday ? 'На сегодня всё' : p.title;
     const body = doneToday ? '<p>'+esc(p.title)+'&nbsp;· '+length(p.seconds)+'</p>'+next+brief+test+actions+'<details class="sources"><summary>План занятия '+icon('down')+'</summary>'+workout+methodCard(p)+'</details>'
-      : recovery+workout+next+actions+volume+books+(p.daily?'':note);
+      : recovery+workout+next+actions+volume+books+(p.daily?'':note)+(!canStart && !month?test:'');
     return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(title)+'</h1>'+body+'</section>'
       + weekPanel(s)+(doneToday?'':methodCard(p));
   }
@@ -475,7 +480,7 @@
     const routine = C.routines.find(r=>r.id===state?.routine);
     const groups = [['strength','Силовые упражнения'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
     const hint = monthly ? 'Отметь знакомые движения. Остальные можно подтвердить перед занятием.' : 'Отметь хотя бы одно движение для разминки, одно силовое упражнение и один спортивный раунд.';
-    return '<div class="page-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'
+    return '<div class="page-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')
       +(monthly?'<a class="text-btn" href="#goal">Цель · '+C.goals[M.goalOf(state)].short+icon('right')+'</a>'+
         '<p class="subtle">Если убрать знакомое движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':!auto && routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(auto?'Включить автоплан':'Сохранить выбор')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. В программе на месяц бокс и гири чередуются каждый день.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
@@ -560,7 +565,8 @@
     const box=first.kind==='boxing';
     const b=box ? first.blocks.find(b=>b.id==='shadow-boxing') :
       first.blocks.find(b=>b.advanced || b.addedSet) || first.blocks.find(b=>b.maxDate) ||
-      first.blocks.find(b=>b.increased) || first.blocks.find(b=>b.reps);
+      first.blocks.find(b=>b.increased || b.liftMax) || first.blocks.find(b=>b.reps) ||
+      first.blocks.find(b=>byId.get(b.id).group==='sport') || first.blocks[0];
     const item=byId.get(b.id);
     const task=box ? (first.reduced?'Бой с тенью':b.response==='choice'?'Выбирай ответ сам':'Повторяй ответ за тренером') : item.name;
     return '<button class="month-row week-next" type="button" data-open-date="'+first.date+'"><span><strong>'+
@@ -691,78 +697,142 @@
   }
   function maxLink(progress=false) {
     const profile=M.strengthProfile(state);
-    const label=!profile?'Максимум отжиманий':profile.expired?'Обновить максимум':
-      profile.tested?'Силовая нагрузка':'Максимум · '+profile.count+' от пола';
+    const total=profile ? [...profile.entries].filter(([id,e])=>!e.expired && (state.month || id!=='pushup')).length : 0;
     const stage=progress && profile && !profile.expired ? '<span class="dose">'+
       (profile.ramp?'Подбор нагрузки · '+profile.done+' из '+M.rampSessions+' силовых':'Цель · 2–3 повтора в запасе')+'</span>' : '';
-    return '<a class="text-btn check-link" href="#max">'+icon('dumbbell')+'<span>'+label+stage+'</span>'+icon('right')+'</a>';
+    return '<a class="text-btn check-link" href="#max">'+icon('dumbbell')+'<span>Мои максимумы'+(total?' · '+total:'')+stage+'</span>'+icon('right')+'</a>';
   }
   function checkLink(kind) {
-    return state?.month ? '<div class="load-links">'+maxLink()+'<button type="button" class="text-btn check-link" data-check="'+kind+'">'+icon('clock')+'Тест на время</button></div>' : '';
+    if (!state) return '';
+    return '<div class="load-links">'+maxLink()+(state.month?'<button type="button" class="text-btn check-link" data-check="'+kind+'">'+icon('clock')+'Тест на время</button>':'')+'</div>';
   }
 
-  function withMaximum(count) {
-    const date=localToday(), profile=M.strengthProfile(state,date);
-    if (count===profile?.count && !profile.expired) return state;
-    return {...state,maxPushups:{date,count,after:state.history.some(h=>h.date===date)}};
-  }
   function maximumValue(value) {
     return /^[1-9]\d{0,2}$/.test(value) && Number(value)<=200 ? Number(value) : 0;
   }
-  // The next circuit can fall in the following 28-day cycle.
-  function nextPushups(s) {
-    const first=nextLesson(currentMonth(s));
-    for (let i=0;i<14;i++) {
-      const p=planFor(s,M.addDays(first,i));
-      if (p.routine!=='bell-circuit') continue;
-      const b=p.blocks.find(b=>C.progressions['knee-pushup'].includes(b.id));
-      return {plan:p,block:b};
+  // Preview each strength routine once, including a possible switch to the next cycle.
+  function upcomingLifts(s) {
+    const month=currentMonth(s);
+    const first=month ? nextLesson(month) : scheduledDate(s);
+    const upcoming=new Map(), seen=new Set();
+    for (let i=0;i<(month ? 14 : 1);i++) {
+      const plan=planFor(s,M.addDays(first,i));
+      if ((plan.kind!=='strength' && !plan.omitted) || seen.has(plan.routine)) continue;
+      seen.add(plan.routine);
+      for (const b of plan.blocks) {
+        if (!b.reps) continue;
+        const id=M.weighted(byId.get(b.id))?b.id:month?'pushup':null;
+        if (id && !upcoming.has(id)) upcoming.set(id,{plan,block:b});
+      }
+      for (const id of plan.omitted || []) if (!upcoming.has(id)) upcoming.set(id,{plan});
+      if (seen.size===C.monthBells.length) break;
     }
-    return {};
+    return upcoming;
   }
-  function maxPreview(count) {
-    if (!count) return 'Укажи максимум, чтобы увидеть ближайшие отжимания в плане.';
-    const {plan:p,block:b}=nextPushups(withMaximum(count));
-    if (!p) return 'Обновим следующее занятие с отжиманиями.';
-    const date=pretty(p.date)+(p.reduced?' · Облегчённое занятие':'');
-    if (!b) return date+' · По результатам проверки отжимания пока пропустим.';
-    const source=b.testDate ? ' · По проверке' : '';
-    return '<span>'+date+source+'</span><strong>'+esc(byId.get(b.id).name)+' · '+b.sets+' × '+b.reps+'</strong>';
+  function maximumForecast(id,entry,next) {
+    const item=byId.get(id);
+    const {plan,block:b}=next || {};
+    const date=plan ? shortDate(plan.date)+' · ' : '';
+    if (entry?.expired) return 'Было '+entry.count+' · Укажи заново';
+    if (entry && !entry.tested && id!=='pushup' && entry.count<3) return date+'Пока пропустим · нет запаса';
+    if (plan && !b) return date+'Пропуск по проверке';
+    if (b) {
+      const variant=id!=='pushup' || b.id===id?'':b.id==='knee-pushup'?'с колен · ':b.id==='pause-pushup'?'с паузой · ':'медленно · ';
+      const reason=plan.reduced?' · разгрузка':entry?.tested?' · по тесту':'';
+      return date+variant+b.sets+' × '+b.reps+(item.side?' на сторону':'')+reason;
+    }
+    if (!entry) return '';
+    if (id==='pushup') return 'Пока пропустим по результатам проверки';
+    if (entry.tested) return 'Приоритет у проверки на время';
+    return 'На старте до '+M.liftGoal(item,entry.count)+(item.side?' на сторону':' за подход');
   }
+
   function maximumPage() {
     const back='<button type="button" class="text-btn" data-action="today">'+icon('left')+'На сегодня</button>';
-    if (!currentMonth(state)) return back+'<h1>Максимум отжиманий</h1><p>Настройка доступна в программе «Бокс и гири на месяц».</p><a class="text-btn" href="#month">Открыть программу</a>';
-    const profile=M.strengthProfile(state);
-    const count=maximumValue(location.hash.slice(5)) || profile?.count || '';
-    const stage=profile && !profile.expired ? (profile.ramp ? 'Подбор нагрузки · '+profile.done+' из '+M.rampSessions+' силовых занятий' :
-      'Подбор завершён. Дальше прибавляем по одному повтору при запасе 4+.') : '';
-    const note=profile?.tested ? 'В плане учтена более свежая силовая проверка. ' :
-      profile?.expired ? 'После перерыва подтверди актуальный максимум. ' : '';
-    return '<section class="check-body maximum"><div class="page-head">'+back+'<h1>Максимум отжиманий</h1>'+
-      '<p>Сколько раз ты можешь чисто отжаться от пола за один подход? Время не учитывается.</p></div>'+
-      '<form class="check-body" id="max-form" novalidate><label class="field">Повторов от пола'+
-      '<input type="text" name="pushups" inputmode="numeric" autocomplete="off" required aria-describedby="max-error" value="'+count+'"></label>'+
-      '<div class="max-picks" role="group" aria-label="Выбрать число повторов">'+[10,20,30,40].map(n=>
-        '<button type="button" data-max="'+n+'" aria-pressed="'+(count===n)+'">'+n+'</button>').join('')+'</div>'+
-      '<p class="form-error" id="max-error" role="alert"></p>'+
-      '<p class="plan-note" id="max-preview" aria-live="polite" aria-atomic="true">'+maxPreview(count)+'</p>'+
-      '<button class="button" type="submit">Применить к программе '+icon('check')+'</button></form>'+
-      (note || stage?'<p class="subtle">'+note+stage+'</p>':'')+
-      '<h2>Как подберём нагрузку</h2><p>Старт — 40% максимума, до 15 повторов за круг. Если максимум меньше четырёх, начнём с колен. Тяги и приседания оцениваем отдельно.</p>'+
-      '<p>На подбор отводим 2–3 недели при ежедневном чередовании бокса и гирь. Считаем девять полных силовых занятий с чистой техникой.</p>'+
-      '<p>Сколько чистых повторов оставалось в конце последнего подхода?</p>'+
-      '<dl class="reserve-rules"><dt>4+</dt><dd>Добавим 1–3 повтора. На пределе предложим вариант сложнее.</dd>'+
-      '<dt>2–3</dt><dd>Рабочая нагрузка. Сохраним объём.</dd><dt>0–1</dt><dd>Снизим нагрузку.</dd></dl>'+
-      '<p class="subtle">При сбоях техники прибавку отложим. Если пропустишь день или понадобится разгрузка, подбор займёт больше времени.</p>'+
-      (profile?'<button type="button" class="text-btn" data-action="clear-max">Убрать максимум из программы</button>':'')+'</section>';
+    if (!state) return back;
+    const month=currentMonth(state);
+    const profile=M.strengthProfile(state), entries=profile?.entries || new Map();
+    const preset=maximumValue(location.hash.slice(5));
+    const upcoming=upcomingLifts(state);
+    const active=new Set(month && preset ? ['pushup'] : []);
+    for (const id of upcoming.keys()) active.add(id);
+    if (month) active.add('pushup');
+    const others=new Map();
+    for (const item of C.items.filter(M.weighted)) {
+      if (!others.has(item.load)) others.set(item.load,[]);
+      if (!active.has(item.id)) others.get(item.load).push(item.id);
+    }
+    const row=id=>{
+      const item=byId.get(id), entry=entries.get(id), push=id==='pushup';
+      const count=(push && preset) || (entry && !entry.expired ? entry.count : '');
+      const label=push?'Отжимания от пола':item.name;
+      const load=(active.has(id)?item.load:'')+(item.side?(active.has(id)?' · ':'')+'На сторону':'');
+      const picks=push && (!entry || preset) ? '<div class="max-picks" role="group" aria-label="Выбрать число отжиманий">'+
+        [10,20,30,40].map(n=>'<button type="button" data-max="'+n+'" aria-pressed="'+(count===n)+'">'+n+'</button>').join('')+'</div>' : '';
+      return '<div class="max-row"><label for="max-'+id+'"><strong>'+esc(label)+'</strong>'+
+        (load?'<span class="dose">'+esc(load)+'</span>':'')+'</label>'+
+        '<input type="text" name="'+(push?'pushups':id)+'" data-lift="'+id+'" id="max-'+id+'" value="'+count+
+        '" placeholder="—" inputmode="numeric" autocomplete="off" aria-describedby="forecast-'+id+' error-'+id+'">'+
+        '<span class="max-forecast" id="forecast-'+id+'" aria-live="polite">'+esc(maximumForecast(id,entry,upcoming.get(id)))+'</span>'+
+        '<span class="form-error" id="error-'+id+'"></span>'+picks+'</div>';
+    };
+    const extra=[...others].filter(([,ids])=>ids.length).map(([load,ids])=>'<details class="sources max-group"><summary><span>'+esc(load)+
+      '</span><span class="group-total">'+ids.length+' упр.'+icon('down')+'</span></summary>'+ids.map(row).join('')+'</details>').join('');
+    const stage=month && profile && !profile.expired ? '<p class="subtle">'+(profile.ramp ?
+      'Подбор нагрузки · '+profile.done+' из '+M.rampSessions+' силовых занятий':'Рабочий режим · цель 2–3 повтора в запасе')+'</p>':'';
+    return '<section class="check-body maximum"><div class="page-head">'+back+'<h1>Мои максимумы</h1>'+
+      '<p>Укажи максимум чистых повторов за один подход с этим весом. Если справа и слева получается по-разному, впиши меньшее число.</p></div>'+
+      '<form id="max-form" novalidate><div class="section-line"><h2>'+(active.size?'Ближайшие занятия':'Упражнения')+'</h2><span class="dose">Макс.</span></div>'+
+      [...active].map(row).join('')+
+      (active.size?'<h2>Другие упражнения</h2><p class="subtle">Учтём максимум, когда именно этот вариант появится в плане.</p>':'')+
+      extra+'<p class="subtle max-hint">Заполни только то, что знаешь. Чтобы убрать максимум, очисти поле и сохрани изменения.</p>'+
+      '<details class="sources max-help"><summary>Как меняется нагрузка '+icon('down')+'</summary>'+
+      '<p>Старт — 40% максимума с округлением до целого. Учитываем время подхода и предел повторов для каждого движения. Если с этим весом получается только 1–2 повтора, упражнение пропустим.</p>'+
+      (month?'<p>Для отжиманий от пола предел — 15 повторов в круге. При максимуме меньше четырёх начнём с колен. На подбор отводим 2–3 недели при ежедневном чередовании бокса и гирь.</p>'+
+      '<dl class="reserve-rules"><dt>4+</dt><dd>При чистой технике добавим 1–3 повтора или предложим вариант сложнее.</dd>'+
+      '<dt>2–3</dt><dd>Рабочий запас. Сохраним объём.</dd><dt>0–1</dt><dd>Снизим нагрузку.</dd></dl>'+stage:'')+
+      '<p>В марше с гирей один шаг считается за повтор. После перерыва или при усталости нагрузка может быть ниже.</p>'+
+      '<p>Если 28 дней не выполнять упражнение, его максимум нужно обновить. При результате в 1–2 повтора пропуск сохраняется, пока результат не изменится.</p>'+
+      (month?'<p>Для проверенного движения используем результат теста на время, если ты прошёл его в день ввода максимума или позже.</p>':'')+'</details>'+
+      '<div class="max-save"><p class="form-error" id="max-error" role="alert"></p>'+
+      '<button class="button" type="submit">'+(month?'Применить к программе':'Сохранить максимумы')+' '+icon('check')+'</button></div></form></section>';
   }
-  function refreshMaximum(form) {
-    const count=maximumValue(form.elements.pushups.value);
-    form.elements.pushups.removeAttribute('aria-invalid');
+
+  // Build a draft without touching local storage, the dates of unchanged results or the diary.
+  function maximumDraft(form) {
+    const date=localToday(), after=state.history.some(h=>h.date===date);
+    const entries=M.strengthProfile(state,date)?.entries;
+    const lifts={...state.liftMaxima};
+    let push=state.maxPushups, invalid;
+    for (const field of form.querySelectorAll('[data-lift]')) {
+      const id=field.dataset.lift, old=entries?.get(id);
+      const value=field.value.trim(), count=maximumValue(value);
+      if (value && !count) { invalid ||= field; continue; }
+      if ((!count && (!old || old.expired)) || (count===old?.count && !old.expired)) continue;
+      const record=count ? {date,count,after} : undefined;
+      if (id==='pushup') push=record;
+      else if (record) lifts[id]=record;
+      else delete lifts[id];
+    }
+    return {next:{...state,maxPushups:push,liftMaxima:Object.keys(lifts).length?lifts:undefined},invalid};
+  }
+  function refreshMaximum(form,field) {
+    if (field) {
+      field.removeAttribute('aria-invalid');
+      document.getElementById('error-'+field.dataset.lift).textContent='';
+    }
     form.querySelector('#max-error').textContent='';
-    for (const pick of form.querySelectorAll('[data-max]')) pick.setAttribute('aria-pressed',String(Number(pick.dataset.max)===count));
-    form.querySelector('#max-preview').innerHTML=maxPreview(count);
+    const {next}=maximumDraft(form);
+    const entries=M.strengthProfile(next)?.entries, upcoming=upcomingLifts(next);
+    for (const input of form.querySelectorAll('[data-lift]')) {
+      const id=input.dataset.lift, value=input.value.trim();
+      const output=document.getElementById('forecast-'+id);
+      const forecast=value && !maximumValue(value)?'':maximumForecast(id,entries?.get(id),upcoming.get(id));
+      if (output.textContent!==forecast) output.textContent=forecast;
+    }
+    for (const pick of form.querySelectorAll('[data-max]')) pick.setAttribute('aria-pressed',String(pick.dataset.max===form.elements.pushups.value));
   }
+
   function testExercises(kind,variants) {
     return M.checkSteps(kind,variants).filter(s=>s.set===1).map(s=>{
       const item=byId.get(s.id);
@@ -861,7 +931,7 @@
     const kind = checkKind || defaultCheck(month);
     const task = M.checks[kind], box = kind==='boxing';
     const previous=measurements().findLast(c=>M.timedCheck(c) && c.kind===kind);
-    const full=!box && C.progressions['knee-pushup'].indexOf(nextPushups(state).block?.id)>0;
+    const full=!box && C.progressions['knee-pushup'].indexOf(upcomingLifts(state).get('pushup')?.block?.id)>0;
     const picker=Object.entries(M.checks).map(([key,t])=>'<button type="button" data-check="'+key+'" aria-pressed="'+(key===kind)+'">'+t.title+'</button>').join('');
     const options = box?'':'<div class="check-variants"><label class="field">Тяга с пола<select name="load"><option value="one">1 гиря · 12 кг</option><option value="two">2 гири по 12 кг</option></select></label>'+
       '<label class="field">Отжимания<select name="press"><option value="knees">С колен</option><option value="full" '+(full?'selected':'')+'>От пола</option></select></label></div>';
@@ -1020,7 +1090,7 @@
   }
   function route() {
     const key=location.hash.slice(1);
-    if (key.startsWith('max=')) return 'max';
+    if (key.startsWith('max=') || key.startsWith('max/')) return 'max';
     return key==='auto'?'settings':key==='month'||key==='goal'?'routines':Object.hasOwn(views,key)?key:'today';
   }
   function nav() {
@@ -1047,6 +1117,19 @@
     main.innerHTML=warning+(view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
+    if (view==='max' && state) {
+      if (location.hash.startsWith('#max=')) refreshMaximum(document.getElementById('max-form'));
+      if (location.hash.startsWith('#max/')) {
+        const field=document.getElementById('max-'+location.hash.slice(5));
+        if (field?.dataset.lift) {
+          const group=field.closest('details');
+          if (group) group.open=true;
+          field.focus({preventScroll:true});
+          field.select();
+          field.scrollIntoView({block:'center'});
+        }
+      }
+    }
     if (location.hash==='#goal' || location.hash==='#month') {
       const month=main.querySelector('.month');
       month.open=true;
@@ -1097,13 +1180,7 @@
     const a=button.dataset.action;
     if (button.dataset.max) {
       button.form.elements.pushups.value=button.dataset.max;
-      refreshMaximum(button.form);
-      return;
-    }
-    if (a==='clear-max') {
-      if (save({...state,maxPushups:undefined})) {
-        go('today'); show('Максимум убран. Записи в дневнике остались.');
-      }
+      refreshMaximum(button.form,button.form.elements.pushups);
       return;
     }
     if (button.dataset.report) {
@@ -1126,8 +1203,8 @@
       return;
     }
     if ((a==='stop-month' && state?.month) || (a==='auto' && state)) {
-      const {month,routine,...next}=state;
-      if (a==='stop-month' && routine) next.routine=routine;
+      const {month,routine,pendingMoves,...next}=state;
+      if (a==='stop-month' && routine) Object.assign(next,{routine,pendingMoves});
       else if (missingGroup(state.known)) {
         location.hash='auto';
         return;
@@ -1145,7 +1222,8 @@
           return;
         }
         const known=[...new Set([...state.known,...plan.blocks.map(b=>b.id)])];
-        if (!save({...state,known})) return;
+        const pendingMoves=Array.isArray(state.pendingMoves) && state.pendingMoves.filter(id=>!known.includes(id));
+        if (!save({...state,known,pendingMoves:pendingMoves?.length?pendingMoves:undefined})) return;
         check.closest('label').remove();
       }
       if (a==='start') startWorkout(plan);
@@ -1181,7 +1259,7 @@
     if(e.target.name==='quality' && !e.target.value) e.target.setCustomValidity('Оцени технику выполнения.');
   },true);
   document.addEventListener('input',e=>{
-    if (e.target.name==='pushups') refreshMaximum(e.target.form);
+    if (e.target.dataset.lift) refreshMaximum(e.target.form,e.target);
     if(e.target.name==='sets') {
       const row=e.target.closest('.result-row');
       if(!row) return;
@@ -1206,14 +1284,19 @@
     const form=e.target;
     if (form.id==='max-form') {
       e.preventDefault();
-      const field=form.elements.pushups, count=maximumValue(field.value);
-      if (!count) {
-        field.setAttribute('aria-invalid','true');
-        return formError('max-error','Введи целое число от 1 до 200.',field);
+      const {next,invalid}=maximumDraft(form);
+      if (invalid) {
+        const group=invalid.closest('details');
+        if (group) group.open=true;
+        invalid.setAttribute('aria-invalid','true');
+        document.getElementById('error-'+invalid.dataset.lift).textContent='Введи целое число от 1 до 200.';
+        formError('max-error','Проверь поле «'+byId.get(invalid.dataset.lift).name+'».',invalid);
+        invalid.scrollIntoView({block:'center'});
+        return;
       }
-      if (currentMonth(state) && save(withMaximum(count))) {
+      if (save(next)) {
         go('today');
-        show('Сохранён максимум от пола — '+count+'.',2500);
+        show('Максимумы сохранены. План обновлён.',2500);
       }
       return;
     }
@@ -1273,8 +1356,11 @@
       e.preventDefault();
       const routine=C.routines.find(r=>r.id===form.dataset.routine);
       if (!routine || !form.reportValidity()) return;
-      const known=[...new Set([...(state?.known || []),...routine.slots.map(slot=>slot.id)])];
-      if (save({...state,start:state?.start || localToday(),known,routine:routine.id,month:undefined,books:false,history:state?.history || []})) {
+      if (!state) return;
+      const preview=M.routinePlan(state,routine.id,scheduledDate(state));
+      const known=[...new Set([...state.known,...preview.blocks.map(b=>b.id)])];
+      const pendingMoves=preview.omitted?.filter(id=>!known.includes(id));
+      if (save({...state,known,routine:routine.id,pendingMoves:pendingMoves?.length?pendingMoves:undefined,month:undefined,books:false})) {
         go('today'); show('Комплекс «'+routine.name+'» в плане на '+pretty(scheduledDate(state))+'.');
       }
       return;
@@ -1293,8 +1379,11 @@
       }
       const next={...state,start:state?.start || localToday(),known,history:state?.history || []};
       const current=C.routines.find(r=>r.id===next.routine);
-      const lost=current && !current.slots.every(slot=>known.includes(slot.id));
-      if (lost || auto) delete next.routine;
+      const lost=current && current.slots.some(slot=>state.known.includes(slot.id) && !known.includes(slot.id));
+      if (lost || auto) {
+        delete next.routine;
+        delete next.pendingMoves;
+      }
       if (stop) delete next.month;
       if (!next.month) next.books=false;
       if(save(next)) {
@@ -1334,7 +1423,7 @@
       }
     }
     if(!results.some(r=>r.sets)) return formError('result-error','Запиши хотя бы один выполненный подход.',form.querySelector('[name="sets"]'));
-    if(p.kind==='strength' && !results.some(r=>r.sets && byId.get(r.id).group==='strength')) return formError('result-error','Чтобы отметить силовую тренировку, запиши хотя бы один силовой подход.',form.querySelector('.result-row[data-id="'+p.blocks.find(b=>byId.get(b.id).group==='strength').id+'"] [name="sets"]'));
+    if(p.kind==='strength' && p.blocks.some(b=>b.reps) && !results.some(r=>r.sets && byId.get(r.id).group==='strength')) return formError('result-error','Чтобы отметить силовую тренировку, запиши хотя бы один силовой подход.',form.querySelector('.result-row[data-id="'+p.blocks.find(b=>byId.get(b.id).group==='strength').id+'"] [name="sets"]'));
     if (p.kind==='boxing' && !results.some(r=>r.sets && byId.get(r.id).group==='sport')) {
       const first=p.blocks.find(b=>byId.get(b.id).group==='sport');
       return formError('result-error','Для записи бокса укажи хотя бы один выполненный раунд.',form.querySelector('.result-row[data-id="'+first.id+'"] [name="sets"]'));
