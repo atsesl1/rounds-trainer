@@ -30,6 +30,7 @@
       due = n + (done % 2 ? 3 : 4);
     };
     const actual = new Map(history.map(entry => [ordinal(entry.date), entry.kind]));
+    const tests = new Set(liftTests(state,asOf).map(t=>ordinal(t.date)));
     const forecast = Math.max(ordinal(asOf), due);
     for (const [n, kind] of actual) {
       if (n >= forecast || n >= day) break;
@@ -38,7 +39,7 @@
     // Future previews assume completion, but missed past sessions never count.
     for (let n = forecast; n < day; n++) {
       const saved = actual.get(n);
-      if (saved === 'strength' || (!saved && n >= due)) record(n);
+      if (saved === 'strength' || (!saved && n >= due && !tests.has(n))) record(n);
     }
     if (day < ordinal(state.start)) return {kind: 'rest', next: state.start, done};
     if (day >= due) {
@@ -363,6 +364,17 @@
       reps = Math.max(1,personal ? Math.floor(done*0.8) : done-1);
       if (!circuit && sets>1) sets--;
       reason = 'В прошлый раз было тяжело или не удалось закончить. Снижаем нагрузку.';
+    } else if (changed?.liftMax && lift?.count>=Math.max(changed.liftMax.count,changed.reps+2) &&
+        schedule.profile.entries.get(id)?.measured && sameTest(changed,target) && rated==='clean' &&
+        !reduced && !schedule.returning && !item.switched && !latest.plan.reduced && !difficult(latest) && latest.fit!=='dislike') {
+      // A new test resets the streak, not a clean, comparable working dose.
+      sets=Math.min(changed.sets,circuit?item.sets:cap);
+      reps=Math.min(max,changed.reps+Number(!schedule.addedSet && easyResult(latest,id) && start>changed.reps));
+      if (reps>changed.reps) {
+        increase=1;
+        schedule.raisedReps=true;
+      }
+      reason='Повторный тест подтвердил нагрузку. '+(reps>changed.reps?'Добавили один повтор за подход.':'Сохрани освоенный объём.');
     } else if (block && !reduced && circuit && sets===block.sets+1 && block.sets>=2 && spreadReps(block,personal)) {
       reps = spreadReps(block,personal);
       addedSet = true;
@@ -619,6 +631,7 @@
     // Test days have their own results and do not consume a lesson or count as a missed day.
     const testDays = new Set((Array.isArray(state.checks) ? state.checks : [])
       .filter(c=>c?.version && !c.after && validCheck(c) && c.date<=asOf).map(c=>c.date));
+    for (const test of liftTests(state,asOf)) testDays.add(test.date);
     for (const h of history) testDays.delete(h.date);
     let next = state.month;
     const days = Array.from({length:month.length*7}, (_,i)=>{
@@ -728,14 +741,96 @@
       !h.plan.blocks.some(b=>b.circuit && b.sets===1);
   }
 
-  function validMaximum(base,start,date) {
-    return base && Number.isInteger(base.count) && base.count>=1 && base.count<=200 &&
-      typeof base.date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(base.date) &&
-      Number.isFinite(ordinal(base.date)) && keyOf(ordinal(base.date))===base.date &&
-      base.date>=start && base.date<=date && (base.after===undefined || typeof base.after==='boolean');
+  function diaryDate(value,start,date) {
+    return typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(ordinal(value)) && keyOf(ordinal(value))===value && value>=start && value<=date;
   }
 
-  // Single sets never occupy a training day. Keep the existing floor record in place.
+  function validMaximum(base,start,date) {
+    return base && Number.isInteger(base.count) && base.count>=1 && base.count<=200 &&
+      diaryDate(base.date,start,date) && (base.after===undefined || typeof base.after==='boolean');
+  }
+
+  function maximumValue(value) {
+    return /^[1-9]\d{0,2}$/.test(value) && Number(value)<=200 ? Number(value) : 0;
+  }
+
+  // A test measures a single clean set with the actual equipment. A side is a full set.
+  const testProtocol = {maxSets:5, ready:10, rest:120, limit:limitSeconds,
+    warmup:[{id:'march',seconds:120},{id:'cross-march',seconds:120},{id:'march',seconds:60}]};
+
+  function liftTestSteps(ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.length>testProtocol.maxSets || new Set(ids).size!==ids.length) return [];
+    const steps=[];
+    for (const [index,id] of ids.entries()) {
+      const item=globalThis.RoundsCatalog.items.find(i=>i.id===id);
+      if (!item || !weighted(item)) return [];
+      const number=index+1;
+      steps.push({id,number,side:item.side?'right':''});
+      if (item.side) steps.push({id,number,side:'left'});
+    }
+    return steps.length<=testProtocol.maxSets ? steps : [];
+  }
+
+  function suggestLiftTest(state,upcoming,date=todayKey()) {
+    const profile=strengthProfile(state,date);
+    const {items,progressions}=globalThis.RoundsCatalog;
+    const all=items.filter(weighted).map(i=>i.id);
+    const order=[...new Set([...upcoming,...state.known,...all])].filter(id=>all.includes(id));
+    const missing=order.filter(id=>{
+      const entry=profile?.entries.get(id);
+      return !entry || entry.expired;
+    });
+    const priority=missing.filter(id=>upcoming.includes(id));
+    const targets=priority.length ? priority : missing.length ? missing :
+      order.sort((a,b)=>profile.entries.get(a).date.localeCompare(profile.entries.get(b).date));
+    // Alternate equipment where possible. Do not prescribe two variants of the same movement.
+    const selected=[], paths=Object.values(progressions);
+    const bells=id=>items.find(i=>i.id===id).load.includes('гир');
+    while (selected.length<4) {
+      const candidates=targets.filter(id=>!selected.includes(id) && liftTestSteps([...selected,id]).length &&
+        !paths.some(path=>path.includes(id) && selected.some(chosen=>path.includes(chosen))));
+      if (!candidates.length) break;
+      const last=selected.at(-1);
+      selected.push(last && candidates.find(id=>bells(id)!==bells(last)) || candidates[0]);
+    }
+    return selected;
+  }
+
+  function validLiftTest(test,start,date) {
+    if (!test || !diaryDate(test.date,start,date) || !Array.isArray(test.rows) || test.rows.length>testProtocol.maxSets) return false;
+    const sets=liftTestSteps(test.rows.map(r=>r?.id)).length;
+    if (!sets) return false;
+    const valid=test.rows.every(row=>{
+      const item=globalThis.RoundsCatalog.items.find(i=>i.id===row.id);
+      return Array.isArray(row.counts) && Array.isArray(row.seconds) &&
+        row.counts.length===(item.side?2:1) && row.seconds.length===row.counts.length &&
+        row.counts.every(n=>Number.isInteger(n) && n>=1 && n<=200) &&
+        row.seconds.every(n=>Number.isInteger(n) && n>=1);
+    });
+    if (!valid) return false;
+    const work=test.rows.flatMap(row=>row.seconds).reduce((a,b)=>a+b,0);
+    return work+sets*testProtocol.ready+(sets-1)*testProtocol.rest<=testProtocol.limit;
+  }
+
+  function liftTests(state,date=todayKey()) {
+    return Array.isArray(state?.liftTests) ? state.liftTests.filter(t=>validLiftTest(t,state.start,date)) : [];
+  }
+
+  // Commit a snapshot of the completed movements against the diary from the start of this test.
+  function applyLiftTest(state,test,asOf=todayKey()) {
+    if (!state || !validLiftTest(test,state.start,asOf)) return null;
+    const {date,rows}=test;
+    const after=state.history.some(h=>h.date===date);
+    const liftMaxima={...state.liftMaxima};
+    for (const row of rows) {
+      liftMaxima[row.id]={date,count:Math.min(...row.counts),after,measured:true};
+    }
+    const previous=Array.isArray(state.liftTests) ? state.liftTests : [];
+    return {...state,liftMaxima,liftTests:[...previous,test]};
+  }
+
+  // Manual entries never occupy a training day. Keep the existing floor record in place.
   function strengthProfile(state,date=todayKey(),past=pastSessions(state,addDays(date,1))) {
     if (!state.maxPushups && !state.liftMaxima) return;
     const entries=new Map(), lifts=new Map();
@@ -758,6 +853,7 @@
         !recent.some(h=>h.plan.blocks.some(b=>push ? b.maxDate===since && b.maxReps===count :
           b.id===id && sameLift(b,base)));
       const entry={date:since,count,after,tested,expired};
+      if (base.measured===true) entry.measured=true;
       entries.set(id,entry);
       if (expired) continue;
       if (!first || since<first.date || since===first.date && !after) first=entry;
@@ -1380,6 +1476,10 @@
     }
     const schedule = routine(state, date, asOf, past);
     const {kind: planned, next, done, moved} = schedule;
+    if (!saved && liftTests(state,asOf).some(t=>t.date===date)) {
+      return {date,kind:'rest',title:'Тест максимумов',checkDay:true,blocks:[],seconds:0,minutes:0,transition,
+        nextStrength:planned==='strength'?addDays(date,1):next,why:'Результаты теста сохранены отдельно.'};
+    }
     const kind = saved?.kind || planned;
     const known = new Set(state.known || []);
     const lighter = kind === 'strength' && wantsLighter(past);
@@ -1574,5 +1674,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

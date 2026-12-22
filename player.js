@@ -424,15 +424,10 @@
     else startForeground();
   }
 
-  // Measure each effort separately. Ending a strength set early starts a full rest.
-  function measure(kind, steps, {onGesture,onPhase,onRelease,onResult}) {
-    if (!steps.length || document.querySelector('.workout-player[open]')) return;
-    const box = kind==='boxing';
-    const items = new Map(RoundsCatalog.items.map(item=>[item.id,item]));
-    const rounds = [];
+  function checkDialog(name,controls) {
     const dialog = document.createElement('dialog');
     dialog.className = 'workout-player check-player';
-    dialog.setAttribute('aria-label',box?'Проверка выносливости в раундах':'Проверка силовой выносливости');
+    dialog.setAttribute('aria-label',name);
     dialog.innerHTML = `<div class="check-screen">
       <div class="check-prompt">
         <p class="player-count"></p>
@@ -442,6 +437,27 @@
       </div>
       <div class="player-controls">
         <div class="player-technique" hidden></div>
+        ${controls}
+      </div>
+    </div>`;
+    document.body.append(dialog);
+    const position = dialog.querySelector('.player-count');
+    const label = dialog.querySelector('.player-command');
+    const time = dialog.querySelector('.player-time');
+    const title = dialog.querySelector('h2');
+    const hint = dialog.querySelector('.check-hint');
+    const technique = dialog.querySelector('.player-technique');
+    return {dialog,position,label,time,title,hint,technique};
+  }
+
+  // Measure each effort separately. Ending a strength set early starts a full rest.
+  function measure(kind, steps, {onGesture,onPhase,onRelease,onResult}) {
+    if (!steps.length || document.querySelector('.workout-player[open]')) return;
+    const box = kind==='boxing';
+    const items = new Map(RoundsCatalog.items.map(item=>[item.id,item]));
+    const rounds = [];
+    const {dialog,position,label,time,title,hint,technique}=checkDialog(
+      box?'Проверка выносливости в раундах':'Проверка силовой выносливости',`
         <div class="check-log" hidden>
           <label>${box?'Сколько чистых пар?':'Чистые повторы за '+steps[0].work+' с'} <input name="count" type="number" inputmode="numeric" min="0" step="1"></label>
           <fieldset class="options-list"><legend>${box?'Усилие':'Запас повторов'}</legend>
@@ -453,16 +469,7 @@
           </fieldset>
         </div>
         <button type="button" class="text-btn check-stop" hidden>Завершить досрочно</button>
-        <button type="button" class="text-btn check-cancel">Отменить проверку</button>
-      </div>
-    </div>`;
-    document.body.append(dialog);
-    const position = dialog.querySelector('.player-count');
-    const label = dialog.querySelector('.player-command');
-    const time = dialog.querySelector('.player-time');
-    const title = dialog.querySelector('h2');
-    const hint = dialog.querySelector('.check-hint');
-    const technique = dialog.querySelector('.player-technique');
+        <button type="button" class="text-btn check-cancel">Отменить проверку</button>`);
     const log = dialog.querySelector('.check-log');
     const count = log.querySelector('[name=count]');
     const stop = dialog.querySelector('.check-stop');
@@ -591,7 +598,242 @@
     timer=setInterval(tick,100);
   }
 
-  globalThis.RoundsPlayer = {open, measure, prime(plan) {
+  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish}) {
+    const {testProtocol:rules,liftTestSteps}=RoundsModel;
+    const steps=liftTestSteps(ids);
+    if (!steps.length || document.querySelector('.workout-player[open]')) return;
+    const items=new Map(RoundsCatalog.items.map(item=>[item.id,item]));
+    const {dialog,position,label,time,title,hint,technique}=checkDialog('Тест максимумов',`
+      <form class="check-log trial-log" hidden novalidate>
+        <label><span></span><input name="count" type="text" inputmode="numeric" autocomplete="off" aria-describedby="trial-error" required></label>
+        <p id="trial-error" class="form-error" role="alert"></p>
+        <div class="player-actions"><button type="submit" class="player-primary">Готово</button></div>
+      </form>
+      <div class="player-actions trial-actions"><button type="button" class="player-primary"></button></div>
+      <div class="trial-options">
+        <button type="button" class="text-btn trial-skip">Пропустить</button>
+        <button type="button" class="text-btn check-stop">Закончить тест</button>
+      </div>`);
+    dialog.classList.add('trial-player');
+    const log=dialog.querySelector('form'), count=log.elements.count, error=log.querySelector('#trial-error');
+    const actions=dialog.querySelector('.trial-actions'), action=actions.querySelector('button');
+    const skip=dialog.querySelector('.trial-skip'), stop=dialog.querySelector('.check-stop');
+    const voice=voiceEnabled ? globalThis.RoundsVoice?.create() : null;
+    const lock=RoundsPlayback.screenLock(()=>{});
+    const rows=[];
+    let index=0, warm=0, stage, started, end, timer, demo, last, elapsed, first, next, pausedAt;
+    const deadline=Date.now()+rules.limit*1000;
+    const speak=text=>voice?.speak(text,Date.now()+12000);
+    const side=step=>step.side==='right'?'Справа':step.side==='left'?'Слева':'';
+    const prompt=step=>{
+      const item=items.get(step.id);
+      return item.name+'.'+(step.side ? ' '+item.sideCues[step.side==='right'?'first':'second'] : '');
+    };
+    function close(reason='') {
+      if (!dialog.open) return;
+      clearInterval(timer);
+      dialog.close(reason);
+    }
+    function ready() {
+      // Reserve preparation and at least 30 seconds for each side before starting a pair.
+      const minimum=rules.ready+30;
+      const needed=steps[index].side==='right'?2*minimum+rules.rest:minimum;
+      if (deadline-Date.now()<=needed*1000) return close('short');
+      enter('ready',rules.ready);
+    }
+    function advance() {
+      if (!steps[next]) return close();
+      index=next;
+      ready();
+    }
+    function enter(name,seconds) {
+      stage=dialog.dataset.stage=name;
+      started=Date.now();
+      end=Math.min(deadline,started+seconds*1000);
+      last=-1;
+      const warming=name==='warmup', working=name==='work', resting=name==='rest';
+      const step=warming ? rules.warmup[warm] : steps[index], item=items.get(step.id);
+      position.textContent=warming ? 'Разминка · '+(warm+1)+' из '+rules.warmup.length :
+        'Упражнение '+step.number+' из '+ids.length+(step.side?' · '+side(step):'');
+      label.textContent=warming?'Разминка':working?'Работа':resting?'Отдых':'Готовься';
+      title.textContent=item.name;
+      time.setAttribute('aria-label',working?'Время подхода':'Оставшееся время');
+      time.textContent=clock(working?0:Math.ceil((end-started)/1000));
+      skip.hidden=warming;
+      actions.hidden=!(warming || working);
+      action.textContent=warming?'Я уже размялся':'Подход закончен';
+      stop.textContent=warming?'Отменить тест':'Закончить тест';
+      log.hidden=!resting;
+      error.textContent='';
+      count.removeAttribute('aria-invalid');
+      demo?.close();
+      demo=null;
+      technique.hidden=!(working || warming);
+      if (!technique.hidden) {
+        technique.classList.toggle('is-left-side',step.side==='left');
+        demo=RoundsTechnique.create(technique,item);
+        demo.play(true);
+      }
+      if (name!=='ready') onPhase({kind:resting?'rest':'work'});
+      if (resting) {
+        count.value='';
+        log.querySelector('label span').textContent='Чистые повторы'+(step.side?' · '+side(step).toLowerCase():'');
+        hint.textContent='Подход '+clock(elapsed)+'. '+(first?'Справа — '+first.count+'. ':step.side?'Запишем максимум после обеих сторон. ':'')+
+          (steps[next]?'Дальше — '+prompt(steps[next]):'Это последний подход.');
+        speak('Отдых. Запиши чистые повторы.'+(steps[next]?' Две минуты.':''));
+      } else if (warming) {
+        hint.textContent='Без веса. Двигайся в комфортном темпе.';
+        speak('Разминка. '+item.name+'.');
+      } else {
+        const cue=step.side ? item.sideCues[step.side==='right'?'first':'second'] : '';
+        const march=step.id.includes('march');
+        hint.textContent=item.load+'. '+(cue?cue+' ':'')+(working?
+          (march?'Один шаг — один повтор. ':'Считай чистые повторы. ')+'Сначала поставь вес, затем нажми кнопку.' :
+          'Если теряешь технику или чувствуешь боль, остановись.');
+        speak((working?'Работа. ':'Готовься. ')+prompt(step)+(working?' Считай чистые повторы.':''));
+      }
+      dialog.scrollTop=0;
+    }
+    function tick() {
+      if (!dialog.open || pausedAt) return;
+      const now=Date.now();
+      if (now>=deadline && (stage!=='rest' || log.hidden)) return close('limit');
+      const left=Math.max(0,Math.ceil((end-now)/1000));
+      const shown=stage==='work' ? Math.floor((now-started)/1000) : left;
+      if (left===0) {
+        if (stage==='warmup') {
+          if (++warm===rules.warmup.length) return ready();
+          return enter('warmup',rules.warmup[warm].seconds);
+        }
+        if (stage==='ready') return enter('work',rules.limit);
+        if (stage==='rest' && log.hidden) return advance();
+        if (last!==0) {
+          label.textContent='Запиши';
+          hint.textContent=now>=deadline?'Время вышло. Запиши завершённый подход.':'Введи число повторов или пропусти упражнение.';
+        }
+      }
+      if (shown===last) return;
+      last=shown;
+      time.textContent=clock(shown);
+      if (stage==='ready' && left<=5) voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000);
+      if (stage==='work' && left===30) {
+        hint.textContent='Через 30 секунд тест закончится. Не ускоряйся.';
+        speak(hint.textContent);
+      }
+    }
+    function finishSet() {
+      if (Date.now()>=deadline) return close('limit');
+      elapsed=Math.max(1,Math.floor((Date.now()-started)/1000));
+      next=index+1;
+      enter('rest',rules.rest);
+    }
+    function between(message) {
+      count.blur();
+      log.hidden=skip.hidden=true;
+      stop.textContent='Закончить тест';
+      if (!steps[next] || Date.now()>=deadline) return close(steps[next]?'limit':'');
+      if (Date.now()>=end) return advance();
+      const following=steps[next];
+      const change=following.side==='left' ? items.get(following.id).sideCues.change+' ' : '';
+      position.textContent='Дальше · упражнение '+following.number+' из '+ids.length;
+      hint.textContent=message;
+      title.textContent=prompt(following);
+      speak(change+'Дальше — '+title.textContent);
+      dialog.scrollTop=0;
+    }
+    function showError(text) {
+      error.textContent=text;
+      stop.textContent='Выйти без записи подхода';
+      count.focus({preventScroll:true});
+      count.scrollIntoView({block:'center'});
+    }
+    function accept(finish=false) {
+      if (!dialog.open || stage!=='rest' || log.hidden) return;
+      const reps=RoundsModel.maximumValue(count.value.trim());
+      if (!reps) {
+        count.setAttribute('aria-invalid','true');
+        return showError('Введи целое число от 1 до 200.');
+      }
+      const step=steps[index];
+      if (step.side==='right') {
+        first={count:reps,elapsed};
+        return between('Справа — '+reps+'. Максимум сохраним после второй стороны.');
+      }
+      const row={id:step.id,counts:first?[first.count,reps]:[reps],seconds:first?[first.elapsed,elapsed]:[elapsed]};
+      const result=onSave([...rows,row]);
+      if (result.error) return showError(result.error);
+      rows.push(row);
+      first=null;
+      if (finish) return close();
+      between('Сохранено '+Math.min(...row.counts)+' повт.'+(step.side?' на сторону.':'')+' '+result.forecast);
+    }
+    log.onsubmit=e=>{
+      e.preventDefault();
+      accept();
+    };
+    const canFinish=()=>stage==='rest' && !log.hidden && steps[index].side!=='right' && count.value.trim() && !error.textContent;
+    count.oninput=()=>{
+      error.textContent='';
+      count.removeAttribute('aria-invalid');
+      stop.textContent=canFinish()?'Записать и закончить':'Закончить тест';
+    };
+    action.onclick=()=>{
+      if (stage==='warmup') ready();
+      else if (stage==='work') finishSet();
+    };
+    skip.onclick=()=>{
+      if (stage==='work') finishSet();
+      if (!dialog.open) return;
+      next=index+1;
+      if (steps[next]?.side==='left') next++;
+      first=null;
+      if (stage==='ready') advance();
+      else between('Упражнение пропущено. Максимум не изменился.');
+    };
+    stop.onclick=()=>canFinish()?accept(true):close();
+    dialog.oncancel=e=>{e.preventDefault();close();};
+    function interrupt() {
+      if (!dialog.open) return;
+      if (location.hash!=='#max-test') return close('leave');
+      if (document.hidden) {
+        if (stage==='work') return close('interrupted');
+        pausedAt=Date.now();
+        demo?.pause();
+        voice?.stop();
+      } else if (pausedAt) {
+        if (stage==='warmup') {
+          end=Math.min(deadline,end+Date.now()-pausedAt);
+          demo?.play(true);
+        }
+        pausedAt=0;
+        if (stage==='ready') ready();
+        else tick();
+      }
+    }
+    dialog.onclose=()=>{
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',interrupt);
+      window.removeEventListener('hashchange',interrupt);
+      demo?.close();
+      voice?.close();
+      lock.close();
+      if (['limit','short'].includes(dialog.returnValue) || rows.length && !['leave','interrupted'].includes(dialog.returnValue)) {
+        onPhase();
+        setTimeout(onRelease,500);
+      } else onRelease();
+      dialog.remove();
+      onFinish(rows.length,dialog.returnValue);
+    };
+    document.addEventListener('visibilitychange',interrupt);
+    window.addEventListener('hashchange',interrupt);
+    dialog.showModal();
+    lock.setActive(true);
+    onGesture(false);
+    enter('warmup',rules.warmup[0].seconds);
+    timer=setInterval(tick,150);
+  }
+
+  globalThis.RoundsPlayer = {open, measure, testMaxima, prime(plan) {
     if (globalThis.RoundsPlayback?.available) RoundsPlayback.prime(plan, voiceEnabled);
   }};
 })();

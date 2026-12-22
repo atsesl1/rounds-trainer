@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -187,8 +187,8 @@
     demoLabel(button, true);
     clip.play();
     // Closing a previous clip above this one also moves the newly selected row.
-    const start = document.querySelector('.start-bar');
-    const bottom = start && getComputedStyle(start).position==='fixed' ? start : document.querySelector('.mobile-nav');
+    const start = document.querySelector('.start-bar, .trial .max-save');
+    const bottom = start && ['fixed','sticky'].includes(getComputedStyle(start).position) ? start : document.querySelector('.mobile-nav');
     const edge = bottom.getBoundingClientRect();
     const available = edge.height ? edge.top : innerHeight;
     const top = card.getBoundingClientRect().top - 8;
@@ -287,7 +287,7 @@
     return n+' '+plural(n,'спортивный раунд','спортивных раунда','спортивных раундов');
   }
   function scheduledDate(s) {
-    if (!s.known.length && !s.history.length) return localToday();
+    if (!s.known.length && !s.history.length && !s.liftTests?.length) return localToday();
     const p=M.plan(s,localToday());
     return (p.kind==='strength' || p.omitted) && !s.history.some(h=>h.date===p.date) ? p.date : p.nextStrength;
   }
@@ -414,6 +414,20 @@
       esc(report.advice)+'<span class="sr-only"> Открыть разбор в дневнике</span></span>'+icon('right')+'</a>' : '';
     const date = (activeDay===now?'Сегодня, ':cap(dateFmt(activeDay,{weekday:'long'}))+', ')+pretty(activeDay);
     if (p.checkDay) {
+      const tests=M.liftTests(s);
+      const test=tests.findLast(t=>t.date===activeDay);
+      if (test) {
+        const nextDate=month ? nextLesson(month) : scheduledDate(s);
+        const lesson=planFor(s,nextDate);
+        const report=test===tests.at(-1)?'<a class="text-btn" href="#max-results">Как изменился план '+icon('right')+'</a>':
+          '<button type="button" class="text-btn" data-action="history">В дневник '+icon('right')+'</button>';
+        return '<section class="workout"><p class="dateline">'+date+'</p><h1>Тест максимумов</h1>'+
+          '<p class="plan-note">Результаты в дневнике. '+(month?'Очередное занятие сохранено в программе.':'Силовая нагрузка пересчитана.')+'</p>'+
+          test.rows.map(row=>'<div class="history-row"><strong>'+esc(byId.get(row.id).name)+'</strong><span>'+
+            Math.min(...row.counts)+' повт.'+(row.counts.length===2?' на сторону':'')+'</span></div>').join('')+
+          report+'<button type="button" class="month-row next-lesson" data-open-date="'+nextDate+'"><span><span class="dose">Ближайшее занятие · '+pretty(nextDate)+'</span><strong>'+
+          esc(lesson.title)+'</strong></span>'+icon('right')+'</button>'+maxLink()+'</section>'+weekPanel(s);
+      }
       const entry=measurements().findLast(c=>c.version && c.date===activeDay);
       const nextDate=nextLesson(month);
       const lesson=M.plan(s,nextDate);
@@ -625,7 +639,8 @@
   async function copyProgress() {
     const {sessions,start} = M.progress(state.history);
     const checks = measurements().filter(c=>c.date>=start).map(c=>c.date+' · Проверка · '+checkSummary(c));
-    const text = ['Раунды · '+start+' — '+localToday(), ...checks,...sessions.map(h=>{
+    const trials = M.liftTests(state).filter(t=>t.date>=start).map(t=>t.date+' · Тест максимумов\n'+trialSummary(t));
+    const text = ['Раунды · '+start+' — '+localToday(), ...checks,...trials,...sessions.map(h=>{
       const title = h.plan?.title || kinds[h.kind];
       const rows = h.results.filter(r=>byId.get(r.id).group!=='warmup').map(r=>{
         const i=byId.get(r.id);
@@ -704,12 +719,10 @@
   }
   function checkLink(kind) {
     if (!state) return '';
-    return '<div class="load-links">'+maxLink()+(state.month?'<button type="button" class="text-btn check-link" data-check="'+kind+'">'+icon('clock')+'Тест на время</button>':'')+'</div>';
+    return '<div class="load-links">'+maxLink()+trialLink()+(state.month?'<button type="button" class="text-btn check-link" data-check="'+kind+'">'+icon('clock')+'Тест на время</button>':'')+'</div>';
   }
 
-  function maximumValue(value) {
-    return /^[1-9]\d{0,2}$/.test(value) && Number(value)<=200 ? Number(value) : 0;
-  }
+  const maximumValue=M.maximumValue;
   // Preview each strength routine once, including a possible switch to the next cycle.
   function upcomingLifts(s) {
     const month=currentMonth(s);
@@ -738,7 +751,7 @@
     if (plan && !b) return date+'Пропуск по проверке';
     if (b) {
       const variant=id!=='pushup' || b.id===id?'':b.id==='knee-pushup'?'с колен · ':b.id==='pause-pushup'?'с паузой · ':'медленно · ';
-      const reason=plan.reduced?' · разгрузка':entry?.tested?' · по тесту':'';
+      const reason=plan.reduced?' · разгрузка':entry?.tested?' · по тесту на время':'';
       return date+variant+b.sets+' × '+b.reps+(item.side?' на сторону':'')+reason;
     }
     if (!entry) return '';
@@ -781,7 +794,7 @@
     const stage=month && profile && !profile.expired ? '<p class="subtle">'+(profile.ramp ?
       'Подбор нагрузки · '+profile.done+' из '+M.rampSessions+' силовых занятий':'Рабочий режим · цель 2–3 повтора в запасе')+'</p>':'';
     return '<section class="check-body maximum"><div class="page-head">'+back+'<h1>Мои максимумы</h1>'+
-      '<p>Укажи максимум чистых повторов за один подход с этим весом. Если справа и слева получается по-разному, впиши меньшее число.</p></div>'+
+      '<p>Укажи максимум чистых повторов за один подход с этим весом. Если справа и слева получается по-разному, впиши меньшее число.</p>'+trialLink()+'</div>'+
       '<form id="max-form" novalidate><div class="section-line"><h2>'+(active.size?'Ближайшие занятия':'Упражнения')+'</h2><span class="dose">Макс.</span></div>'+
       [...active].map(row).join('')+
       (active.size?'<h2>Другие упражнения</h2><p class="subtle">Учтём максимум, когда именно этот вариант появится в плане.</p>':'')+
@@ -831,6 +844,128 @@
       if (output.textContent!==forecast) output.textContent=forecast;
     }
     for (const pick of form.querySelectorAll('[data-max]')) pick.setAttribute('aria-pressed',String(pick.dataset.max===form.elements.pushups.value));
+  }
+
+  function trialLink() {
+    return '<a class="text-btn check-link" href="#max-test">'+icon('weight')+'Тест максимумов'+icon('right')+'</a>';
+  }
+  function trialNumbers(row) {
+    const set=i=>row.counts[i]+' повт. за '+clock(row.seconds[i]);
+    return row.counts.length===1 ? set(0) : 'Справа '+set(0)+' · слева '+set(1);
+  }
+  function trialSummary(test) {
+    return test.rows.map(row=>{
+      const item=byId.get(row.id);
+      return item.name+' ('+item.load+') — '+trialNumbers(row)+(item.side?' · максимум '+Math.min(...row.counts)+' на сторону':'');
+    }).join('\n');
+  }
+  function trialHistory(tests) {
+    if (!tests.length) return '';
+    return '<details class="sources check-history"><summary>Тесты максимумов · '+tests.length+icon('down')+'</summary>'+
+      tests.slice().reverse().map((test,i)=>'<p><strong>'+shortDate(test.date)+'</strong><span class="dose">'+
+        esc(trialSummary(test))+'</span></p>'+(i?'':'<a class="text-btn" href="#max-results">Посмотреть нагрузку '+icon('right')+'</a>')).join('')+'</details>';
+  }
+  function trialResults(tests) {
+    const test=tests.at(-1), previous=new Map();
+    for (const t of tests.slice(0,-1)) {
+      for (const row of t.rows) previous.set(row.id,Math.min(...row.counts));
+    }
+    const upcoming=upcomingLifts(state), entries=M.strengthProfile(state)?.entries;
+    const month=currentMonth(state), date=month ? nextLesson(month) : scheduledDate(state);
+    const lesson=planFor(state,date);
+    return '<section class="check-body trial-results"><div class="page-head"><button type="button" class="text-btn" data-action="today">'+icon('left')+'На сегодня</button>'+
+      '<h1>Результаты теста</h1><p>'+pretty(test.date)+' · '+test.rows.length+' '+plural(test.rows.length,'упражнение','упражнения','упражнений')+
+      '. Результаты в дневнике, план пересчитан.</p></div>'+
+      test.rows.map(row=>{
+        const item=byId.get(row.id), n=Math.min(...row.counts);
+        const next=upcoming.get(row.id), last=previous.get(row.id) || 0;
+        const forecast=maximumForecast(row.id,entries?.get(row.id),next);
+        const change=last===n?'без изменений':(n>last?'+':'−')+Math.abs(n-last)+' повт.';
+        return '<div class="check-line"><div class="section-line"><h2>'+esc(item.name)+'</h2><strong>'+n+' повт.'+(item.side?' на сторону':'')+'</strong></div>'+
+          '<span class="dose">'+esc(item.load)+' · '+trialNumbers(row)+'</span>'+
+          (last?'<span class="dose">Прошлый тест — '+last+' · '+change+'</span>':'')+
+          (next?'':'<span class="dose">В ближайших занятиях этого движения нет.</span>')+
+          '<a class="text-btn" href="#max/'+row.id+'">'+esc(forecast || 'Уточнить максимум')+icon('right')+'</a></div>';
+      }).join('')+
+      '<h2>Ближайшее занятие</h2><button class="month-row next-lesson" type="button" data-open-date="'+date+'"><span><span class="dose">'+
+      pretty(date)+' · '+length(lesson.seconds)+'</span><strong>'+esc(lesson.title)+'</strong></span>'+icon('right')+'</button>'+
+      '<p class="subtle">Для расчёта берём чистые повторы, для двух сторон — меньший результат. Время сохраняем для сравнения. Чтобы уточнить максимум, нажми на задание.</p>'+
+      '<div class="load-links">'+maxLink()+'<button type="button" class="text-btn" data-action="history">В дневник '+icon('right')+'</button></div></section>';
+  }
+  function alreadyTrained(tests=M.liftTests(state)) {
+    const now=localToday();
+    return state.history.some(h=>h.date===now) || tests.some(t=>t.date===now) || measurements().some(c=>c.version && c.date===now);
+  }
+  function trialPage() {
+    if (!state) return '<a href="#today" class="text-btn">На сегодня</a>';
+    const tests=M.liftTests(state);
+    if (view==='max-results' && tests.length) return trialResults(tests);
+    const upcoming=upcomingLifts(state), entries=M.strengthProfile(state)?.entries;
+    const selected=M.suggestLiftTest(state,[...upcoming.keys()]);
+    const done=alreadyTrained(tests);
+    function option(id) {
+      const item=byId.get(id), entry=entries?.get(id);
+      const note=entry ? (entry.expired?'Было ':'Макс. ')+entry.count : upcoming.has(id)?'В плане':'';
+      return '<div class="option-row"><label class="option-pick"><input type="checkbox" name="exercise" value="'+id+'" '+(selected.includes(id)?'checked':'')+'>'+
+        '<span><strong>'+esc(item.name)+'</strong><span class="dose">'+[item.load,item.side?'Обе стороны':'',note].filter(Boolean).map(esc).join(' · ')+'</span></span></label>'+
+        previewButton(item)+'<div class="plan-technique" hidden></div></div>';
+    }
+    const others=C.items.filter(i=>M.weighted(i) && !selected.includes(i.id));
+    return '<section class="check-body trial"><div class="page-head"><a class="text-btn" href="#max">'+icon('left')+'Мои максимумы</a>'+
+      '<h1>Тест максимумов</h1><p>Тест занимает день в плане. На отдыхе введи число чистых повторов.</p></div>'+
+      '<p class="trial-time"><strong>До 30 мин</strong> · Разминка 5 мин · Отдых 2 мин</p>'+
+      (done?'<p class="subtle">Сегодня уже есть запись. Лучше провести тест в отдельный день, когда восстановишься.</p>':'')+
+      '<form id="trial-form" novalidate><fieldset class="options-list"><legend>Упражнения на тест</legend>'+selected.map(option).join('')+
+      '<details class="sources trial-more"><summary>Другие упражнения · '+others.length+icon('down')+'</summary>'+
+      [...new Set(others.map(i=>i.load))].map(load=>'<h3>'+esc(load)+'</h3>'+others.filter(i=>i.load===load).map(i=>option(i.id)).join('')).join('')+'</details></fieldset>'+
+      '<p class="subtle">Можно заменить упражнения. Каждая сторона занимает один подход. В план пойдёт меньший результат.</p>'+
+      '<details class="sources trial-how"><summary>Как проходить тест '+icon('down')+'</summary>'+
+      '<p>Выбери знакомые движения. Сначала предлагаем упражнения из ближайших занятий, для которых ещё нет максимума. Остальные можно проверить в другой день.</p>'+
+      '<p>Секундомер идёт вверх. Остановись, когда следующий повтор уже не получится чисто. Поставь вес и нажми «Подход закончен». В марше один шаг считается за повтор.</p>'+
+      '<p>На отдыхе введи число и нажми «Готово». После двух сторон сохраним оба результата. Если подход не получился, пропусти его. Уже записанные упражнения останутся в дневнике.</p>'+
+      '<p>Сохраним очередное занятие и пересчитаем нагрузку. На старте берём 40% максимума в пределах лимита упражнения. При 1–2 повторах движение пропустим. В день проверки на время у неё приоритет для тех же движений.</p>'+
+      '<p>Время и правила расчёта выбраны для «Раундов». Держи экран открытым. При боли, головокружении или потере контроля прекрати тест.</p>'+
+      '<a href="https://www.mayoclinic.org/healthy-lifestyle/fitness/in-depth/weight-training/art-20045842" target="_blank" rel="noopener noreferrer">Mayo Clinic · Разминка и техника</a></details>'+
+      '<div class="max-save"><p class="dose" id="trial-size" role="status"></p>'+
+      '<label class="choice"><input type="checkbox" name="familiar" required>Я знаю технику и хорошо себя чувствую</label>'+
+      '<p class="form-error" id="trial-error-form" role="alert"></p>'+
+      '<button class="button" type="submit">'+icon('play')+'Начать тест</button></div></form></section>';
+  }
+  function trialSelection(form) {
+    const ids=new FormData(form).getAll('exercise');
+    const sets=M.liftTestSteps(ids).length;
+    const message=!ids.length?'Выбери хотя бы одно упражнение.' : !sets?
+      'Оставь до '+M.testProtocol.maxSets+' подходов. Правая и левая стороны считаются отдельно.':'';
+    document.getElementById('trial-size').textContent=sets?sets+' '+plural(sets,'подход','подхода','подходов')+' · максимум '+M.testProtocol.maxSets:'';
+    document.getElementById('trial-error-form').textContent=message;
+    return sets ? ids : [];
+  }
+  function startTrial(form) {
+    const ids=trialSelection(form);
+    if (!ids.length || !state) return;
+    if (!form.elements.familiar.checked) return formError('trial-error-form','Подтверди, что знаком с движениями и готов к тесту.',form.elements.familiar);
+    const date=localToday(), original=state;
+    let expected=state;
+    closePlanDemo();
+    RoundsPlayer.testMaxima(ids,{...soundCues(),
+      onSave(rows) {
+        const next=M.applyLiftTest(original,{date,rows});
+        if (!next) return {error:'Проверь число повторов и дату на телефоне.'};
+        if (state!==expected || !save(next)) return {error:state!==expected?
+          'Дневник изменился в другой вкладке. Заверши тест и проверь максимумы.':'Не удалось сохранить. Проверь доступ к памяти телефона и повтори.'};
+        expected=state;
+        const id=rows.at(-1).id;
+        return {forecast:maximumForecast(id,M.strengthProfile(state)?.entries.get(id),upcomingLifts(state).get(id))};
+      },
+      onFinish(saved,reason) {
+        if (reason==='leave' || view!=='max-test') return;
+        if (saved && state===expected) go('max-results');
+        if (reason==='limit') show('Время теста вышло. Новые подходы оставь на другой день.');
+        else if (reason==='short') show('На следующее упражнение мало времени. Оставь его на другой день.');
+        else if (reason==='interrupted') show('Подход прерван. Подтверждённые результаты сохранены.');
+        else if (!saved) show('Тест завершён без записей. Максимумы не изменились.');
+      }
+    });
   }
 
   function testExercises(kind,variants) {
@@ -942,11 +1077,11 @@
       '<p>Стартовый ориентир — 80% темпа самого медленного раунда, максимум одна пара за две секунды. Ориентир растёт только по записанным результатам. На восьми раундах он может дойти до 95%.':
       'Для каждого движения берём меньший результат. Если в обоих подходах оставалось 4 повтора или больше и во втором сохранилось хотя бы 90% повторов первого, берём 50%. В остальных полных подходах с запасом — 40%. Округляем до целого, минимум один повтор.</p>'+
       '<p>Отжимания от пола и тягу двух гирь оставим в плане, если в обоих подходах есть хотя бы 4 чистых повтора. Иначе начнём с колен или с одной гири. Предел за подход — 15 повторов от пола, 8 в тяге двух гирь и 10 для остальных движений теста.';
-    const done = state.history.some(h=>h.date===localToday()) || measurements().some(c=>c.version && c.date===localToday());
+    const done=alreadyTrained();
     return heading+'<form id="check-start" class="check-body" data-kind="'+kind+'"><div class="check-picker" role="group" aria-label="Вид нагрузки">'+picker+'</div>'+
       '<div class="section-line"><h2>'+task.task+'</h2><span class="dose">'+(box?'9 мин 05 с':'15 мин 35 с')+'</span></div>'+
       (done?'<p class="plan-note">Сегодня уже есть запись. Оставь тест на другой день, когда восстановишься.</p>':'')+
-      options+'<div class="check-exercises">'+testExercises(kind,{full})+'</div>'+(box?'':maxLink())+'<p>'+instructions+'</p>'+
+      options+'<div class="check-exercises">'+testExercises(kind,{full})+'</div>'+(box?'':'<div class="load-links">'+maxLink()+trialLink()+'</div>')+'<p>'+instructions+'</p>'+
       '<p class="subtle">'+(!box?'Двигайся плавно. Две гири выбирай, только если уже работал с этим весом. ':'')+(done?'':'Выдели отдельный день. Занятие перенесётся. ')+'При боли, головокружении или потере контроля остановись. Оставь экран открытым.</p>'+
       '<label class="choice"><input type="checkbox" required>Я размялся 5–10 минут, знаю движения и хорошо себя чувствую</label>'+
       '<button class="button" type="submit">Начать проверку</button>'+
@@ -962,7 +1097,7 @@
   }
   function historyPage() {
     const history = (state?.history || []).filter(h=>h.date<=localToday()).sort((a,b)=>b.date.localeCompare(a.date));
-    const checks = checkHistory();
+    const checks = trialHistory(M.liftTests(state))+checkHistory();
     const week=currentMonth(state) ? weeklyPanel(M.weekReport(state)) : '';
     const head = '<div class="page-head"><h1 class="view-title">Дневник</h1>'+week+checkLink('next')+checks+'</div>';
     if (!history.length) return head+(checks?copyControls():'')+'<div class="empty-state"><h2>Пока нет тренировок</h2><p>После занятия нажми «Записать результат». Здесь появятся повторы, время и твоя оценка нагрузки.</p><button class="button" type="button" data-action="today">К плану на сегодня '+icon('arrow')+'</button></div>';
@@ -1095,7 +1230,7 @@
   }
   function nav() {
     document.body.dataset.view = view;
-    const html = Object.entries(views).filter(([v])=>!['settings','check','max'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
+    const html = Object.entries(views).filter(([v])=>!['settings','check','max','max-test','max-results'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
     for (const n of document.querySelectorAll('.primary-nav,.mobile-nav')) n.innerHTML=html;
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
     const settings = document.querySelector('.settings-link');
@@ -1114,9 +1249,13 @@
     if (recording && (!state || activeDay!==recording.date || state.history.some(h=>h.date===activeDay))) recording=false;
     nav();
     const warning=storageIssue?'<p role="alert" class="status-box">'+esc(storageIssue)+'</p>':'';
-    main.innerHTML=warning+(view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
+    main.innerHTML=warning+(view==='max-test'||view==='max-results'?trialPage():view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
+    if (view==='max-test' || view==='max-results') {
+      const form=document.getElementById('trial-form');
+      if (form) trialSelection(form);
+    }
     if (view==='max' && state) {
       if (location.hash.startsWith('#max=')) refreshMaximum(document.getElementById('max-form'));
       if (location.hash.startsWith('#max/')) {
@@ -1239,6 +1378,7 @@
       form.querySelector('.check-exercises').innerHTML=testExercises('strength',testVariants(form));
       form.querySelector('input[type=checkbox]').checked=false;
     }
+    if (e.target.form?.id==='trial-form') trialSelection(e.target.form);
     if (e.target.id==='day-familiar') e.target.setCustomValidity('');
     if (e.target.id==='extra-set' && state) {
       const extraSet=e.target.checked;
@@ -1282,6 +1422,10 @@
   }
   document.addEventListener('submit',e=>{
     const form=e.target;
+    if (form.id==='trial-form') {
+      e.preventDefault();
+      return startTrial(form);
+    }
     if (form.id==='max-form') {
       e.preventDefault();
       const {next,invalid}=maximumDraft(form);
@@ -1448,7 +1592,7 @@
     const now=localToday();
     const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     if ([...main.querySelectorAll('form input[type=checkbox]')].some(input=>input.checked!==input.defaultChecked)) return;
-    if (now===renderDate && (!standalone || view==='max' || (view==='today' && activeDay===now))) return;
+    if (now===renderDate && (!standalone || ['max','max-test','max-results'].includes(view) || (view==='today' && activeDay===now))) return;
     renderDate=activeDay=now;
     read();
     if (view!=='today') window.history.replaceState(null,'','#today');

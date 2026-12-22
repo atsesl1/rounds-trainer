@@ -440,11 +440,36 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .max-save .form-error { margin: 0 0 8px; font-size: .875rem }
 .max-help p, .max-help dl { font-size: .9375rem }
 .maximum input { scroll-margin-block: 20px 104px }
+.trial, .trial-results { container-type: inline-size }
+.trial .page-head, .trial-results .page-head { margin-bottom: 0 }
+.trial h1, .trial-results h1 { margin-top: 6px }
+.trial .trial-time { padding: 10px 12px; font-size: .875rem; color: var(--ink); background: var(--tint); border-radius: 10px; margin-top: 12px }
+.trial-more { margin-top: 0; border-top: 0 }
+.trial-more h3 { margin-top: 20px }
+.trial-more summary, .trial-how summary, #trial-size { color: var(--accent) }
+.trial-more summary { min-height: 52px }
+.trial-how > a { display: flex; align-items: center; min-height: 44px }
+.trial .option-row { padding-block: 4px }
+.trial .option-pick { min-height: 52px }
+.trial .max-save { padding-top: 8px }
+.trial .choice { font-size: .9375rem; min-height: 48px; padding-block: 6px; margin-bottom: 6px }
+.trial #trial-size { text-align: center; font-weight: 650 }
+.trial #trial-size:empty { display: none }
+.trial .option-row input, .trial summary { scroll-margin-bottom: 180px }
+.trial-results .check-line { margin-top: 0; padding-bottom: 4px }
+.trial-results .section-line { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; margin-bottom: 5px }
+.trial-results .section-line h2 { font-size: 1.125rem; line-height: 1.25 }
+.trial-results .section-line strong { max-width: 7rem; text-align: end }
+.trial-results .next-lesson { margin-top: 8px }
+@container (max-width: 19rem) {
+  .trial-results .section-line { grid-template-columns: 1fr }
+  .trial-results .section-line strong { text-align: start; max-width: none }
+}
 @media (max-height: 450px) {
   .max-save { position: static }
 }
 @container (max-width: 11.5rem) {
-  .maximum h1 { font-size: 1.5rem }
+  .maximum h1, .trial h1, .trial-results h1 { font-size: 1.5rem }
   .max-save { position: static }
   .max-row { grid-template-columns: 1fr }
   .max-row input { grid-area: auto; margin-block: 4px }
@@ -724,7 +749,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .check-player .check-prompt { container-type: inline-size }
 .check-log { text-align: start; color: var(--gong-text); --accent: var(--gong-action); container-type: inline-size }
 .check-log > label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 650 }
-.check-log input[type=number] {
+.check-log input[type=number], .trial-log input {
   min-width: 0; width: 5rem; min-height: 48px; font-size: 1.125rem; text-align: center;
   background: var(--paper); border: 1px solid var(--gong-muted); border-radius: 10px;
 }
@@ -732,6 +757,32 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .check-log legend { font-size: 1rem }
 .check-log .fit-choices { margin: 0; grid-template-columns: repeat(auto-fit,minmax(min(100%,5.5rem),1fr)) }
 .check-log .fit-choices label { gap: 6px }
+.trial-log input { color: var(--gong-text); background: #fff; font-weight: 700; font-size: 1.25rem }
+@container (max-width: 16rem) {
+  .trial-log > label { flex-direction: column; align-items: stretch; gap: 6px }
+  .trial-log input { width: 100% }
+}
+.trial-log .player-actions { margin-top: 14px }
+.trial-options { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap }
+.trial-options button { flex: 1 1 auto; padding: 6px 10px; text-align: center }
+.trial-player .check-stop { min-height: 46px; border: 0 }
+.trial-player .check-prompt h2 { line-height: 1.2; text-wrap: balance }
+.trial-player .check-hint { max-width: 35ch; text-wrap: pretty }
+.trial-player[data-stage=warmup] .player-command { color: var(--gong-time) }
+.trial-player .player-time { font-size: min(30vw,14dvh,8rem) }
+.trial-player .player-technique .technique-frame.is-cycle { height: min(27dvh,58vw,18rem) }
+.trial-player[data-stage=warmup] .player-actions .player-primary { background: transparent; border: 1px solid var(--gong-muted); color: var(--gong-text) }
+.trial-player[data-stage=rest] .player-command { font-size: min(16vw,11dvh,5.25rem) }
+@media (max-height: 660px) {
+  .trial-player .player-technique .technique-frame.is-cycle { height: 19dvh }
+  .trial-player .check-screen { padding-block: max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-bottom)) }
+  .trial-player .check-prompt { padding-bottom: 6px }
+  .trial-player .player-time { margin-bottom: 5px; font-size: min(25vw,12dvh) }
+  .trial-player .player-command { margin-top: 4px }
+}
+@media (orientation:landscape) and (max-height:450px) {
+  .trial-player .player-technique .technique-frame.is-cycle { height: 38dvh }
+}
 @container (max-width: 17.5rem) {
   .check-prompt h2 { font-size: 1rem }
   .check-prompt .player-count { font-size: .875rem }
