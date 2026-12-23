@@ -18,12 +18,26 @@
     return entry;
   }
 
+  // Safari can treat Web Audio and the workout soundtrack differently. Use
+  // the same media session category for both and restore it on exit.
+  function playbackSession() {
+    try {
+      const session=navigator.audioSession;
+      if (!session) return;
+      const previous=session.type;
+      session.type='playback';
+      return ()=>{
+        try { session.type=previous; } catch { /* The OS may already have released it. */ }
+      };
+    } catch { /* Playback is also possible with the default category. */ }
+  }
+
   function open(plan, container, onChange, onTime) {
     const audio = document.createElement('audio');
     audio.preload = 'auto';
     container.append(audio);
     let state = 'idle', url = '', generation = 0, pendingSeek = null;
-    let hasSession = false, previousType;
+    let hasSession = false, restoreSession;
     const session = navigator.mediaSession;
     const position = () => pendingSeek ?? audio.currentTime;
 
@@ -50,12 +64,7 @@
     function useSession() {
       if (hasSession) return;
       hasSession = true;
-      try {
-        if (navigator.audioSession) {
-          previousType = navigator.audioSession.type;
-          navigator.audioSession.type = 'playback';
-        }
-      } catch { /* The audio element also works with the default session. */ }
+      restoreSession=playbackSession();
       try {
         if (session && window.MediaMetadata) {
           session.metadata = new MediaMetadata({title: plan.title, artist: 'Раунды',
@@ -150,9 +159,7 @@
         if (session) {
           try { session.metadata = null; session.playbackState = 'none'; } catch { /* Optional OS controls. */ }
         }
-        try {
-          if (previousType !== undefined) navigator.audioSession.type = previousType;
-        } catch { /* The OS may already have released this session. */ }
+        restoreSession?.();
       }
     }
     return {load, play, pause: () => audio.pause(), seek, position, sync, close};
@@ -225,6 +232,6 @@
   globalThis.RoundsPlayback = {
     available: /^https?:$/.test(location.protocol),
     prime(plan, voiceEnabled) { prepare(plan, voiceEnabled).promise.catch(() => {}); },
-    open, screenLock,
+    open, screenLock, playbackSession,
   };
 })();

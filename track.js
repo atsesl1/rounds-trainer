@@ -158,5 +158,42 @@
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
 
-  globalThis.RoundsTrack = {prepare, preload};
+  // Schedule recorded commands on the same audio clock the test reads for video.
+  // Only short clips are decoded, so an early stop can cancel every remaining cue.
+  async function paceVoice(context) {
+    const voice=await preload(), buffers=new Map();
+    const keys=['pace:rest','pace:last','pace:log','pace:stop','count:1','count:2','count:3','count:4','count:5',
+      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...RoundsModel.paceTest.keys.map(k=>'coach:'+k)];
+    await Promise.all([...keys,523,784,988].map(async key=>{
+      const clip=typeof key==='number' ? tone(key) : voice.get(key);
+      if (!clip) throw Error('Отсутствует запись подсказки: '+key);
+      const samples=new Int16Array(await clip.arrayBuffer());
+      const buffer=context.createBuffer(1,samples.length,sampleRate);
+      const channel=buffer.getChannelData(0);
+      for (let i=0;i<samples.length;i++) channel[i]=samples[i]/32768;
+      buffers.set(key,buffer);
+    }));
+    function play(key,at) {
+      const node=context.createBufferSource();
+      node.buffer=buffers.get(key);
+      node.connect(context.destination);
+      node.start(at);
+    }
+    function round(step,at) {
+      const end=at+step.work;
+      for (const event of step.events) play('coach:'+event.key,at+event.at);
+      if (!step.set) return; // Listen to the three cues without recording a test.
+      for (let i=1;i<=RoundsModel.paceTest.ready;i++) {
+        play('count:'+i,at-i);
+        play('count:'+i,end-i);
+      }
+      play(784,at);
+      play('pace:'+step.set,at+0.24);
+      play(523,end);
+      play(step.set===step.sets?'pace:last':'pace:rest',end+0.24);
+    }
+    return {play,round};
+  }
+
+  globalThis.RoundsTrack = {prepare, preload, paceVoice};
 })();

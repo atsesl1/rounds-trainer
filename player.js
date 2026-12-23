@@ -456,21 +456,214 @@
     return {dialog,position,label,time,title,hint,technique};
   }
 
+  // A fixed pace needs one clock for speech, motion and scoring. Schedule only
+  // the current round, never a faster one before the athlete confirms the rest.
+  function pacedBoxing({preview=false,onResult}) {
+    const M=RoundsModel, {steps,ready,sample}=M.paceTest;
+    const item=RoundsCatalog.items.find(i=>i.id===steps[0].id);
+    const origin=location.hash, rounds=[];
+    const {dialog,position,label,time,title,hint,technique}=checkDialog('Бокс по командам',`
+      <div class="check-log" hidden>
+        <div class="pace-misses">
+          <label for="pace-count">Пропуски <span></span></label>
+          <input id="pace-count" aria-describedby="pace-hint" type="number" inputmode="numeric" name="count" min="0" step="1" autocomplete="off" required>
+          <button type="button" class="text-btn">Без пропусков</button>
+        </div>
+        <fieldset class="options-list"><legend>Усилие</legend>
+          <div class="fit-choices">
+            <label><input name="effort" type="radio" value="easy">Легко</label>
+            <label><input name="effort" type="radio" value="right">В самый раз</label>
+            <label><input name="effort" type="radio" value="hard">Тяжело</label>
+          </div>
+        </fieldset>
+      </div>
+      <button type="button" class="text-btn check-stop">Отменить проверку</button>`);
+    dialog.classList.add('pace-player');
+    hint.id='pace-hint';
+    const log=dialog.querySelector('.check-log'), count=log.querySelector('[name=count]');
+    const stop=dialog.querySelector('.check-stop'), lock=RoundsPlayback.screenLock(()=>{});
+    const restoreSession=RoundsPlayback.playbackSession();
+    let audio, voice, timer, timeout, demo, stage, started, end, phase, result;
+    let step=preview?sample:steps[0], reminded=false;
+    const elapsed=()=>Math.max(0,audio.currentTime-started);
+    const progress=()=>preview?'Без записи в дневник':'Раунд '+step.set+' из '+step.sets;
+    const rhythm=()=> 'Каждые '+step.interval+' с';
+    function enter(next,at,seconds) {
+      stage=dialog.dataset.stage=next;
+      started=at;
+      end=at+seconds;
+      position.textContent=progress();
+      time.textContent=clock(seconds);
+      dialog.scrollTop=0;
+      log.hidden=next!=='rest';
+      technique.hidden=next!=='work';
+      if (next==='ready') {
+        label.textContent='Готовься';
+        title.textContent=rhythm()+' · '+step.target+' связок';
+        hint.textContent='По голосу выполни связку и вернись в стойку. Считай пропуски.';
+      } else if (next==='work') {
+        label.textContent=preview?'Пример':'Работа';
+        if (!preview) stop.textContent='Завершить досрочно';
+        phase={coaching:step,seconds:step.work};
+        demo=RoundsTechnique.create(technique,item,elapsed);
+      } else {
+        demo.close();
+        demo=null;
+        label.textContent='Отдых';
+        rounds.push({id:step.id,seconds:step.work,count:'',effort:''});
+        count.value='';
+        count.max=step.target;
+        log.querySelector('label span').textContent='из '+step.target;
+        for (const input of log.querySelectorAll(':checked')) input.checked=false;
+        reminded=false;
+        record();
+      }
+    }
+    function record() {
+      const row=rounds.at(-1), next=steps[step.set];
+      const invalid=!count.validity.valid && !!(count.value || count.validity.badInput);
+      count.setAttribute('aria-invalid',String(invalid));
+      row.count=count.validity.valid ? step.target-count.valueAsNumber : '';
+      row.effort=log.querySelector(':checked')?.value || '';
+      title.textContent=row.count===''?'Сколько связок пропустил?':'Выполнено '+row.count+' из '+step.target;
+      hint.textContent=invalid ? 'Введи целое число от 0 до '+step.target+'.'
+        : row.count==='' || !row.effort ? (next?'Отметь пропуски и усилие до сигнала «Пять».':'Отметь пропуски и усилие.')
+        : !next ? 'После сигнала попробуй спокойно произнести целую фразу.'
+        : M.pacePassed(step,row) ? 'Дальше тренер даст команду каждые '+next.interval+' с.'
+        : row.effort==='hard' ? 'Было тяжело. Остановимся на этом раунде.'
+        : 'Остановимся. Для ускорения нужно '+step.minimum+' из '+step.target+' связок.';
+    }
+    function rest(left) {
+      const row=rounds.at(-1), next=steps[step.set], missing=row.count==='' || !row.effort;
+      if (next && !reminded && left<=20 && left>ready+5) {
+        reminded=true;
+        if (missing) voice.play('pace:log',audio.currentTime);
+      }
+      if (!result && left<=ready) {
+        // A suspended tab must not play several overdue countdowns at once.
+        if (next && left<ready-0.5) return dialog.close('interrupted');
+        if (next && !missing && M.pacePassed(step,row)) {
+          count.blur();
+          step=next;
+          voice.round(step,end);
+          enter('ready',end-ready,ready);
+          return;
+        }
+        result=next && missing?'stopped':'complete';
+        if (next) {
+          count.blur();
+          log.hidden=true;
+          title.textContent=missing?'Не все ответы записаны':'Проверка завершена';
+          hint.textContent='После сигнала проверь результаты.';
+          voice.play('pace:stop',audio.currentTime);
+        }
+        voice.play(988,end);
+      }
+      if (left<=0) dialog.close(result);
+    }
+    function tick() {
+      if (!dialog.open) return;
+      const left=end-audio.currentTime;
+      if (stage==='rest') rest(left);
+      else if (left<=0) {
+        if (stage==='ready') enter('work',end,step.work);
+        else if (preview) return dialog.close();
+        else enter('rest',end,step.rest);
+      }
+      const display=clock(Math.max(0,Math.ceil(end-Math.max(started,audio.currentTime))));
+      if (time.textContent!==display) time.textContent=display;
+      if (stage!=='work') return;
+      const now=elapsed(), signal=M.coachSignal(phase,step.work-now);
+      const cue=signal.text || (now<M.paceTest.lead && !preview?'Приготовься к первой связке':'В стойку');
+      const number=step.events.filter(e=>e.at<=now).length;
+      const detail=rhythm()+' · '+(number?'Связка '+number+' из '+step.target:step.target+' связок');
+      if (title.textContent!==cue) title.textContent=cue;
+      if (hint.textContent!==detail) hint.textContent=detail;
+      demo.sync(signal,cue);
+    }
+    function halt() {
+      if (!preview && stage==='work') {
+        const seconds=Math.min(step.work,Math.floor(elapsed()));
+        if (M.paceOpportunities(step,seconds)) rounds.push({id:step.id,seconds,count:'',effort:''});
+      }
+      dialog.close('stopped');
+    }
+    function interrupt() {
+      if (dialog.open && (document.hidden || location.hash!==origin || (timer && audio.state!=='running'))) dialog.close('interrupted');
+    }
+    log.oninput=record;
+    log.querySelector('button').onclick=()=>{ count.value='0'; record(); };
+    stop.onclick=halt;
+    dialog.oncancel=e=>{ e.preventDefault(); halt(); };
+    dialog.onclose=()=>{
+      clearTimeout(timeout);
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',interrupt);
+      window.removeEventListener('hashchange',interrupt);
+      demo?.close();
+      lock.close();
+      const reason=dialog.returnValue;
+      restoreSession?.();
+      if (audio) {
+        audio.onstatechange=null;
+        const release=()=>audio.close().catch(()=>{});
+        if (reason===result) setTimeout(release,230);
+        else release();
+      }
+      dialog.remove();
+      const keep=!preview && rounds.length && reason!=='interrupted';
+      onResult(keep ? {rounds,stopped:reason!=='complete'} : null,reason==='interrupted');
+    };
+    document.addEventListener('visibilitychange',interrupt);
+    window.addEventListener('hashchange',interrupt);
+    dialog.dataset.stage='ready';
+    title.textContent='Загружаем голос тренера…';
+    if (preview) stop.textContent='К проверке';
+    dialog.showModal();
+    lock.setActive(true);
+    function failed() {
+      if (!dialog.open || timer) return;
+      dialog.dataset.stage='error';
+      title.textContent='Не удалось включить голос';
+      hint.textContent='Проверь подключение и запусти ещё раз. Если голос не загрузится, обнови приложение.';
+      stop.textContent='К проверке';
+    }
+    async function start() {
+      try {
+        audio=new (window.AudioContext || window.webkitAudioContext)();
+        timeout=setTimeout(failed,15000);
+        const [,clips]=await Promise.all([audio.resume(),RoundsTrack.paceVoice(audio)]);
+        if (!dialog.open || dialog.dataset.stage==='error') return;
+        if (audio.state!=='running') return failed();
+        clearTimeout(timeout);
+        voice=clips;
+        const at=audio.currentTime+0.12;
+        voice.round(step,at+(preview?0:ready));
+        enter(preview?'work':'ready',at,preview?step.work:ready);
+        tick();
+        timer=setInterval(tick,70);
+        audio.onstatechange=interrupt;
+      } catch { failed(); }
+    }
+    start();
+  }
+
   // Measure each effort separately. Ending a strength set early starts a full rest.
-  function measure(kind, steps, {onGesture,onPhase,onRelease,onResult}) {
+  function measure(kind, steps, options) {
     if (!steps.length || document.querySelector('.workout-player[open]')) return;
-    const box = kind==='boxing';
+    if (kind==='boxing') return pacedBoxing(options);
+    const {onGesture,onPhase,onRelease,onResult}=options, origin=location.hash;
     const items = new Map(RoundsCatalog.items.map(item=>[item.id,item]));
     const rounds = [];
     const {dialog,position,label,time,title,hint,technique}=checkDialog(
-      box?'Проверка выносливости в раундах':'Проверка силовой выносливости',`
+      'Проверка силовой выносливости',`
         <div class="check-log" hidden>
-          <label>${box?'Сколько чистых пар?':'Чистые повторы за '+steps[0].work+' с'} <input name="count" type="number" inputmode="numeric" min="0" step="1"></label>
-          <fieldset class="options-list"><legend>${box?'Усилие':'Запас повторов'}</legend>
+          <label>Чистые повторы за ${steps[0].work} с <input name="count" type="number" inputmode="numeric" min="0" step="1"></label>
+          <fieldset class="options-list"><legend>Запас повторов</legend>
             <div class="fit-choices">
-              <label><input name="effort" type="radio" value="easy">${box?'Легко':'4+'}</label>
-              <label><input name="effort" type="radio" value="right">${box?'В самый раз':'2–3'}</label>
-              <label><input name="effort" type="radio" value="hard">${box?'Тяжело':'0–1'}</label>
+              <label><input name="effort" type="radio" value="easy">4+</label>
+              <label><input name="effort" type="radio" value="right">2–3</label>
+              <label><input name="effort" type="radio" value="hard">0–1</label>
             </div>
           </fieldset>
         </div>
@@ -488,7 +681,7 @@
       const after = steps[index+1];
       if (!after) return 'После сигнала попробуй спокойно произнести целую фразу.';
       if (tooHard()) return 'Проверка закончится после отдыха. Продолжать не нужно.';
-      return 'Дальше — '+(box?'раунд '+after.set:after.set>1?'второй подход':items.get(after.id).name.toLowerCase())+'.';
+      return 'Дальше — '+(after.set>1?'второй подход':items.get(after.id).name.toLowerCase())+'.';
     }
     function effort() {
       return log.querySelector(':checked')?.value || '';
@@ -504,12 +697,12 @@
       end = started + seconds*1000;
       lastSecond = 0;
       const working = next==='work', resting = next==='rest';
-      const sequence = (box?'Раунд ':'Подход ')+step.set+' из '+step.sets;
-      position.textContent = (box?'':'Упражнение '+(Math.floor(index/step.sets)+1)+' из '+steps.length/step.sets+' · ')+sequence;
+      const sequence = 'Подход '+step.set+' из '+step.sets;
+      position.textContent = 'Упражнение '+(Math.floor(index/step.sets)+1)+' из '+steps.length/step.sets+' · '+sequence;
       label.textContent = working?'Работа':resting?'Отдых':'Готовься';
       time.textContent = clock(seconds);
       title.textContent = item.name;
-      hint.textContent = resting ? restHint() : box ? 'Держи ровный темп. Считай чистые пары.' :
+      hint.textContent = resting ? restHint() :
         item.load+' · '+step.work+' секунд. Считай только чистые повторы.';
       cancel.hidden = next!=='ready';
       stop.hidden = next==='ready';
@@ -525,7 +718,7 @@
       if (next==='ready') return;
       onPhase({kind:next});
       const cue = resting ? 'Отдых. '+(seconds===120?'Две минуты. ':'Одна минута. ')+hint.textContent :
-        'Работа. '+sequence+'. '+item.name+'. '+(box?'Две минуты.':hint.textContent);
+        'Работа. '+sequence+'. '+item.name+'. '+hint.textContent;
       voice?.speak(cue,started+10000);
     }
     function recordWork(stopped=false) {
@@ -569,7 +762,7 @@
       }
     }
     function interrupt() {
-      if (document.hidden || location.hash!=='#check') finish('interrupted');
+      if (document.hidden || location.hash!==origin) finish('interrupted');
     }
     log.oninput = ()=>{
       const message = count.validity.valid && (!count.value || Number.isSafeInteger(count.valueAsNumber))

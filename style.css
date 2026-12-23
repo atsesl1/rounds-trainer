@@ -416,6 +416,18 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .check-body .choice { border: 0; padding: 0 }
 .check-body .option-row { padding-block: 8px }
 .check-exercises { border-top: 1px solid var(--line) }
+.pace-intro { container-type: inline-size }
+.pace-ladder { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; padding: 12px 0; margin: 12px 0 0; list-style: none; border-block: 1px solid var(--line) }
+.pace-ladder li { display: grid; gap: 2px; justify-items: start }
+.pace-ladder strong { color: var(--accent); font-size: 1.125rem }
+.pace-ladder li span { color: var(--muted); font-size: .9375rem }
+.pace-intro + p { margin-top: 8px }
+.pace-preview { gap: 7px; text-align: start }
+@container (max-width: 17.5rem) {
+  .pace-ladder { grid-template-columns: 1fr }
+  .pace-ladder li { grid-template-columns: 1fr 1fr; gap: 0 6px }
+  .pace-ladder strong { grid-row: span 2; justify-self: end; align-self: center }
+}
 .check-variants { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap: 12px }
 .check-fields-list { container-type: inline-size }
 .check-fields { display: grid; align-items: end; grid-template-columns: 1fr 1fr 1.4fr; gap: 10px; padding-block: 6px }
@@ -767,6 +779,31 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .check-log legend { font-size: 1rem }
 .check-log .fit-choices { margin: 0; grid-template-columns: repeat(auto-fit,minmax(min(100%,5.5rem),1fr)) }
 .check-log .fit-choices label { gap: 6px }
+.pace-player .check-prompt h2 { line-height: 1.16 }
+.pace-player[data-stage="work"] h2 { min-height: 2.32em; display: grid; align-items: center; font-size: clamp(1.25rem,7.3cqw,2rem) }
+.pace-player .check-hint { margin-top: 8px; text-wrap: balance }
+.pace-misses { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap }
+.pace-misses label { font-weight: 650 }
+.pace-misses input[type=number] { width: 4.25rem }
+.pace-misses .text-btn { text-decoration: underline; text-underline-offset: .2em }
+.pace-player .fit-choices { display: flex; flex-wrap: wrap; justify-content: space-between }
+.pace-player .fit-choices label { min-width: 0; overflow-wrap: normal }
+.pace-player .check-stop { background: var(--gong-bg); position: sticky; bottom: 0 }
+.pace-player { scroll-padding-bottom: 4rem }
+@container (max-width: 18rem) {
+  .pace-player .fit-choices { display: grid; grid-template-columns: 1fr 1.4fr 1fr }
+  .pace-player .fit-choices label { flex-direction: column; text-align: center }
+}
+@container (max-width: 14rem) {
+  .pace-player .check-log .fit-choices { grid-template-columns: 1fr }
+  .pace-player .check-log .fit-choices label { flex-direction: row; text-align: start }
+}
+@media (max-height: 660px) {
+  .pace-player .check-screen { padding-block: max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-bottom)) }
+  .pace-player .check-prompt { padding-bottom: 6px }
+  .pace-player .check-log fieldset { margin-top: 6px }
+  .pace-player .player-time { margin-bottom: 5px; font-size: min(27vw,12dvh) }
+}
 .trial-log input { color: var(--gong-text); background: #fff; font-weight: 700; font-size: 1.25rem }
 @container (max-width: 16rem) {
   .trial-log > label { flex-direction: column; align-items: stretch; gap: 6px }

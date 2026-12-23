@@ -660,18 +660,55 @@
   }
 
   const checkVersion = 3;
+  // Version 4 counts completed instructions. Versions 2 and 3 counted free-paced pairs.
+  const paceTest = {
+    version:4, ready:5, lead:6, keys:['two','block','four'],
+    steps:[6,4,3].map((interval,i)=>({
+      id:'shadow-boxing',set:i+1,sets:3,work:120,rest:60,interval,target:108/interval
+    }))
+  };
+  for (const step of paceTest.steps) {
+    step.minimum=Math.ceil(step.target*0.9);
+    step.events=Array.from({length:step.target},(_,i)=>{
+      const key=paceTest.keys[i%paceTest.keys.length];
+      return {at:paceTest.lead+i*step.interval,key};
+    });
+  }
+  const sample=paceTest.steps[1];
+  paceTest.sample={interval:sample.interval,work:sample.interval*paceTest.keys.length,
+    target:paceTest.keys.length,events:paceTest.keys.map((key,i)=>({key,at:i*sample.interval}))};
+  const pacedCheck=c=>c?.version===paceTest.version && c.kind==='boxing';
+
+  function paceOpportunities(step,seconds) {
+    return Math.max(0,Math.min(step.target,Math.floor((seconds-paceTest.lead)/step.interval)));
+  }
+
+  function pacePassed(step,r) {
+    return r.seconds===step.work && r.count>=step.minimum && (r.effort==='easy' || r.effort==='right');
+  }
+
+  function paceScore(c) {
+    let passed=0, pairs=0;
+    for (const r of c.rounds) {
+      const step=paceTest.steps[passed];
+      if (!pacePassed(step,r)) break;
+      passed++;
+      // Each cycle has 2 + 2 + 4 punches. A missed cue could be the four-punch one.
+      pairs=step.target/3*4-2*(step.target-r.count);
+    }
+    return {passed,pairs,ratio:c.rounds.every(r=>r.effort==='easy')?0.8:0.7};
+  }
   const checks = {
-    boxing:{id:'shadow-boxing',title:'Бокс',task:'Выносливость в раундах'},
+    boxing:{id:'shadow-boxing',title:'Бокс',task:'Бокс по командам'},
     strength:{id:'deadlift',title:'Гири',task:'Силовая выносливость'}
   };
   function checkSteps(kind, variants={}) {
-    const boxing = kind==='boxing';
-    const ids = boxing ? ['shadow-boxing'] :
-      [variants.double?'double-deadlift':'deadlift', variants.full?'pushup':'knee-pushup', 'bell-row'];
-    const sets = boxing ? 3 : 2;
+    if (kind==='boxing') return paceTest.steps;
+    const ids = [variants.double?'double-deadlift':'deadlift', variants.full?'pushup':'knee-pushup', 'bell-row'];
+    const sets = 2;
     return ids.flatMap((id,index)=>Array.from({length:sets},(_,i)=>({
-      id, set:i+1, sets, work:boxing?120:45,
-      rest:boxing || (index===ids.length-1 && i===sets-1) ? 60 : 120
+      id, set:i+1, sets, work:45,
+      rest:index===ids.length-1 && i===sets-1 ? 60 : 120
     })));
   }
 
@@ -685,7 +722,7 @@
   }
 
   function timedCheck(c) {
-    return c.version===checkVersion || (c.version===2 && c.kind==='boxing');
+    return pacedCheck(c) || c.version===checkVersion || (c.version===2 && c.kind==='boxing');
   }
 
   function validCheck(c) {
@@ -695,11 +732,19 @@
         (c.after!==undefined && typeof c.after!=='boolean')) return false;
     const effort = value=>['easy','right','hard'].includes(value);
     if (c.version===undefined) return Number.isInteger(c.seconds) && c.seconds>=1 && c.seconds<=90 && effort(c.effort);
-    if (![2,checkVersion].includes(c.version) || !Array.isArray(c.rounds) || !c.rounds.length) return false;
+    const paced=pacedCheck(c);
+    if ((!paced && ![2,checkVersion].includes(c.version)) || !Array.isArray(c.rounds) || !c.rounds.length) return false;
     const steps = recordedSteps(c);
-    if (c.rounds.length>steps.length || (c.quality!=='short' && c.rounds.length!==steps.length)) return false;
+    if (c.rounds.length>steps.length || (!paced && c.quality!=='short' && c.rounds.length!==steps.length)) return false;
     return c.rounds.every((r,i)=>{
       const step = steps[i];
+      if (paced && r) {
+        const total=paceOpportunities(step,r.seconds);
+        if (!total || r.count>total) return false;
+        const stopped=!pacePassed(step,r);
+        if (stopped && i<c.rounds.length-1) return false;
+        if (!stopped && i===c.rounds.length-1 && i<steps.length-1 && c.quality!=='short') return false;
+      }
       return r && r.id===step.id && Number.isInteger(r.seconds) && r.seconds>=1 && r.seconds<=step.work &&
         (!timedCheck(c) || r.seconds===step.work || (c.quality==='short' && i===c.rounds.length-1)) &&
         Number.isSafeInteger(r.count) && r.count>=0 && (c.version!==2 || r.count<=legacyLimit(r.id)) && effort(r.effort);
@@ -712,6 +757,10 @@
     if (c.quality!=='clean' || !c.recovered) return 'ease';
     if (!c.version) return c.effort==='hard' ? 'ease' : 'base';
     if (c.rounds.some(r=>!r.count || r.effort==='hard')) return 'ease';
+    if (pacedCheck(c)) {
+      const {passed,ratio}=paceScore(c);
+      return !passed ? 'ease' : passed===paceTest.steps.length && ratio===0.8 ? 'build' : 'base';
+    }
     if (c.rounds.some(r=>r.effort!=='easy')) return 'base';
     if (!timedCheck(c)) {
       return c.rounds.every(r=>r.count===legacyLimit(r.id) && r.seconds>=r.count*3) ? 'build' : 'base';
@@ -1092,14 +1141,16 @@
     const round = phase.coaching;
     if (!round) return null;
     const elapsed = phase.seconds-seconds;
-    const last = seconds>5 && round.events.findLast(e=>e.at<=elapsed);
-    const event = last && elapsed-last.at<(last.key==='burst'?10:5) ? last : null;
+    const cutoff = round.interval ? 0 : 5; // Test cues already reserve the final countdown. The sample has none.
+    const last = seconds>cutoff && round.events.findLast(e=>e.at<=elapsed);
+    const event = last && elapsed-last.at<(round.interval?3:last.key==='burst'?10:5) ? last : null;
     const key = event?.key || (!round.response && elapsed<5 ? round.topic : '');
     const films = globalThis.RoundsCatalog.coach.films;
     const film = round.response==='choice' ? 'stance' : films[key] || 'stance';
-    const signal = {text:event?.text || '', film, at:event?.at || 0, loop:film==='stance' || film==='burst'};
-    if (round.response!=='choice' && seconds>5) {
-      const soon = round.events.find(e=>e.at>elapsed && e.at<=elapsed+3 && e.at<phase.seconds-5);
+    const signal = {text:event ? event.text || globalThis.RoundsCatalog.coach.cues[event.key] : '',
+      film, at:event?.at || 0, loop:film==='stance' || film==='burst'};
+    if (round.response!=='choice' && seconds>cutoff) {
+      const soon = round.events.find(e=>e.at>elapsed && e.at<=elapsed+3 && e.at<phase.seconds-cutoff);
       if (soon && films[soon.key] && films[soon.key]!=='stance') signal.prepare=films[soon.key];
     }
     return signal;
@@ -1112,22 +1163,28 @@
   function boxingDose(history, schedule, checks) {
     const {check,level,reduced,soft,moved} = schedule;
     const test = check && timedCheck(check) && level!=='ease' ? check : null;
-    const weakest = test && Math.min(...test.rounds.map(r=>r.count));
-    const guide = (seconds,ratio=0.8)=>Math.max(1,Math.min(seconds/2,Math.round(weakest*ratio*seconds/120)));
+    const score=pacedCheck(test) && paceScore(test);
+    const reference = score ? score.pairs : test && Math.min(...test.rounds.map(r=>r.count));
+    const guide = (seconds,ratio=score?.ratio || 0.8)=>Math.max(1,Math.min(seconds/2,Math.round(reference*ratio*seconds/120)));
     const id = 'shadow-boxing';
     const shadow = h=>h?.plan.blocks.find(b=>b.id===id);
     const result = h=>h.results.find(r=>r.id===id);
     const boxing = history.filter(h=>h.kind==='boxing' && shadow(h));
     const sessions = boxing.filter(h=>shadow(h).testDate===test?.date && (!check || h.date>=check.date));
     const stepOf = b=>b.testGoal ?? b.boxStep ?? (b.sets<3 ? 1 : b.work===120 ? 3 : b.work===90 ? 2 : 1);
-    const start = !test || schedule.returning ? 1 : level==='build' ? 3 :
-      weakest>=20 && weakest>=test.rounds[0].count*0.8 ? 2 : 1;
+    const start = !test || schedule.returning ? 1 : score ? score.passed : level==='build' ? 3 :
+      reference>=20 && reference>=test.rounds[0].count*0.8 ? 2 : 1;
     // A comparable retest carries the last dose, never the streak that earned it.
     let last = sessions.at(-1);
     const prior = shadow(boxing.at(-1));
     if (!last && test && !schedule.returning && prior && stepOf(prior)>start) {
       const old = checks.findLast(c=>c?.kind==='boxing' && c.date===prior.testDate && validCheck(c) && timedCheck(c));
-      if (old ? weakest>=Math.min(...old.rounds.map(r=>r.count)) : !prior.testDate && level==='build') last=boxing.at(-1);
+      // Free pairs and cued combinations have different units. Only compare like protocols.
+      if (score) {
+        const keep=pacedCheck(old) ? reference>=paceScore(old).pairs : score.passed===3;
+        if (keep && completed(boxing.at(-1),prior)) last=boxing.at(-1);
+      } else if (old ? !pacedCheck(old) && reference>=Math.min(...old.rounds.map(r=>r.count)) :
+          !prior.testDate && level==='build') last=boxing.at(-1);
     }
     const previous = shadow(last);
     const carried = previous && !sessions.length;
@@ -1141,8 +1198,13 @@
     const working = shadow(boxing.findLast(h=>!h.plan.reduced));
     const lastGuide = working?.pairs || working?.pairGuide;
     let pairs = test && (step>=5 && lastGuide ? lastGuide : guide(boxSteps[step-1].work));
+    if (score && carried && step>=5) {
+      const base=guide(120);
+      pairs=Math.max(base,Math.min(pairs,guide(120,level==='build'?0.95:score.ratio)));
+    }
     let reason = carried ? 'После повторной проверки сохраняем освоенные раунды и отдых. Дальше учитываем новые записи.'
-      : !previous && test && !schedule.returning ? 'В самом медленном раунде проверки — '+pairCount(weakest)+'.'
+      : !previous && score && !schedule.returning ? 'В тесте удержан ритм раз в '+spokenTime(paceTest.steps[score.passed-1].interval)+'.'
+      : !previous && test && !schedule.returning ? 'В самом медленном раунде проверки — '+pairCount(reference)+'.'
       : 'Для прибавки нужны два полных лёгких занятия по боксу подряд.';
     if (previous && !completed(last,previous)) {
       if (coach>1) coach--;
@@ -1759,5 +1821,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();
