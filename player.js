@@ -9,7 +9,7 @@
     return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   }
 
-  function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord} = {}) {
+  function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord, from=0} = {}) {
     const phases = RoundsModel.playerPhases(plan);
     if (!phases.length || document.querySelector('.workout-player[open]')) return;
     const items = new Map(RoundsCatalog.items.map(item => [item.id, item]));
@@ -66,7 +66,7 @@
     const leave = element('leave'), sound = element('sound');
     const playbackNote = element('playback'), foreground = element('foreground');
     const voiceToggle = element('voice'), notice = element('voice-notice'), retry = element('retry');
-    let index = 0, mode = 'idle', timeout, pausedAt = 0, startedAt, speechOnReturn = false;
+    let index = 0, mode = 'idle', timeout, pausedAt = from*1000, startedAt, speechOnReturn = false;
     let lastCount = '', currentSide = '', lastCue = '';
     const technique = element('technique');
     let demo = null, demoId = '', demoPending = false;
@@ -174,6 +174,10 @@
       command.textContent = working ? 'Работа' : mode === 'paused' ? 'Пауза'
         : mode === 'error' ? 'Стоп' : mode === 'running' && phase.kind === 'rest' ? 'Отдых' : 'Готовься';
       phaseText.textContent = phase.kind === 'rest' && mode==='running' ? 'До следующего старта' : label(phase);
+      if (plan.measuredLift && index===0 && mode==='running') {
+        const counts=plan.measuredLift.counts;
+        phaseText.textContent='Сохранено · '+Math.min(...counts)+' повт.'+(counts.length>1?' на сторону':'');
+      }
       element('count').textContent = 'Этап ' + (index + 1) + ' из ' + phases.length;
       if (theme) theme.content = getComputedStyle(dialog).backgroundColor;
       prev.disabled = !active || index === 0;
@@ -287,8 +291,10 @@
       const phase = phases[index], item = items.get(phase.id);
       const remaining = ends[index] - elapsed;
       const seconds = Math.ceil(remaining / 1000);
-      timer.textContent = clock(seconds);
-      fill.style.transform = 'scaleX(' + seconds / phase.seconds + ')';
+      const shown=seconds+(phase.prepare || 0);
+      timer.textContent = clock(shown);
+      const span=phase.prepare || phase.afterTest ? RoundsModel.testProtocol.rest : phase.seconds;
+      fill.style.transform = 'scaleX(' + shown / span + ')';
       const pace = RoundsModel.paceInstruction(phase, seconds);
       const signal = RoundsModel.coachSignal(phase,seconds);
       const cue = signal?.text || '';
@@ -417,10 +423,10 @@
     window.addEventListener('pagehide', leavePage);
     document.body.append(dialog);
     stage();
-    timer.textContent = clock(phases[0].seconds);
+    timer.textContent = clock(phases[0].seconds+(phases[0].prepare || 0)-from);
     dialog.showModal();
     if (theme) theme.content = getComputedStyle(dialog).backgroundColor;
-    if (media) media.load(voiceEnabled, true, 0);
+    if (media) media.load(voiceEnabled, true, from);
     else startForeground();
   }
 
@@ -598,7 +604,7 @@
     timer=setInterval(tick,100);
   }
 
-  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish}) {
+  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish,workout}) {
     const {testProtocol:rules,liftTestSteps}=RoundsModel;
     const steps=liftTestSteps(ids);
     if (!steps.length || document.querySelector('.workout-player[open]')) return;
@@ -622,7 +628,9 @@
     const lock=RoundsPlayback.screenLock(()=>{});
     const rows=[];
     let index=0, warm=0, stage, started, end, timer, demo, last, elapsed, first, next, pausedAt;
-    const deadline=Date.now()+rules.limit*1000;
+    const origin=location.hash, start=Date.now(), deadline=start+(workout?.limit ?? rules.limit)*1000;
+    const stopLabel=workout?'К плану без теста':'Закончить тест';
+    let warmup;
     const speak=text=>voice?.speak(text,Date.now()+12000);
     const side=step=>step.side==='right'?'Справа':step.side==='left'?'Слева':'';
     const prompt=step=>{
@@ -635,6 +643,7 @@
       dialog.close(reason);
     }
     function ready() {
+      warmup ??= Math.min(rules.warmup.reduce((sum,w)=>sum+w.seconds,0),Math.floor((Date.now()-start)/1000));
       // Reserve preparation and at least 30 seconds for each side before starting a pair.
       const minimum=rules.ready+30;
       const needed=steps[index].side==='right'?2*minimum+rules.rest:minimum;
@@ -652,17 +661,19 @@
       end=Math.min(deadline,started+seconds*1000);
       last=-1;
       const warming=name==='warmup', working=name==='work', resting=name==='rest';
+      // The final recovery belongs to the main workout and has time reserved there.
+      if (resting && workout && !steps[next]) end=started+seconds*1000;
       const step=warming ? rules.warmup[warm] : steps[index], item=items.get(step.id);
       position.textContent=warming ? 'Разминка · '+(warm+1)+' из '+rules.warmup.length :
-        'Упражнение '+step.number+' из '+ids.length+(step.side?' · '+side(step):'');
+        (workout?'Тест максимума':'Упражнение '+step.number+' из '+ids.length)+(step.side?' · '+side(step):'');
       label.textContent=warming?'Разминка':working?'Работа':resting?'Отдых':'Готовься';
       title.textContent=item.name;
       time.setAttribute('aria-label',working?'Время подхода':'Оставшееся время');
       time.textContent=clock(working?0:Math.ceil((end-started)/1000));
-      skip.hidden=warming;
+      skip.hidden=warming || !!workout;
       actions.hidden=!(warming || working);
       action.textContent=warming?'Я уже размялся':'Подход закончен';
-      stop.textContent=warming?'Отменить тест':'Закончить тест';
+      stop.textContent=warming&&!workout?'Отменить тест':stopLabel;
       log.hidden=!resting;
       error.textContent='';
       count.removeAttribute('aria-invalid');
@@ -677,12 +688,13 @@
       if (name!=='ready') onPhase({kind:resting?'rest':'work'});
       if (resting) {
         count.value='';
+        log.querySelector('button').textContent=workout && !steps[next]?'Сохранить и продолжить':'Готово';
         log.querySelector('label span').textContent='Чистые повторы'+(step.side?' · '+side(step).toLowerCase():'');
         hint.textContent='Подход '+clock(elapsed)+'. '+(first?'Справа — '+first.count+'. ':step.side?'Запишем максимум после обеих сторон. ':'')+
-          (steps[next]?'Дальше — '+prompt(steps[next]):'Это последний подход.');
-        speak('Отдых. Запиши чистые повторы.'+(steps[next]?' Две минуты.':''));
+          (steps[next]?'Дальше — '+prompt(steps[next]):workout?'Дальше — '+items.get(workout.main.blocks[0].id).name+'.':'Это последний подход.');
+        speak('Отдых. Запиши чистые повторы.'+(steps[next]||workout?' Две минуты.':''));
       } else if (warming) {
-        hint.textContent='Без веса. Двигайся в комфортном темпе.';
+        hint.textContent=workout?'После разминки — тест. '+items.get(ids[0]).name+'.':'Без веса. Двигайся в комфортном темпе.';
         speak('Разминка. '+item.name+'.');
       } else {
         const cue=step.side ? item.sideCues[step.side==='right'?'first':'second'] : '';
@@ -690,7 +702,7 @@
         hint.textContent=item.load+'. '+(cue?cue+' ':'')+(working?
           (march?'Один шаг — один повтор. ':'Считай чистые повторы. ')+'Сначала поставь вес, затем нажми кнопку.' :
           'Если теряешь технику или чувствуешь боль, остановись.');
-        speak((working?'Работа. ':'Готовься. ')+prompt(step)+(working?' Считай чистые повторы.':''));
+        speak((working?'Работа. ':workout?'Тест максимума. ':'Готовься. ')+prompt(step)+(working?' Считай чистые повторы.':''));
       }
       dialog.scrollTop=0;
     }
@@ -709,7 +721,7 @@
         if (stage==='rest' && log.hidden) return advance();
         if (last!==0) {
           label.textContent='Запиши';
-          hint.textContent=now>=deadline?'Время вышло. Запиши завершённый подход.':'Введи число повторов или пропусти упражнение.';
+          hint.textContent=now>=deadline?'Время вышло. Запиши завершённый подход.':workout?'Укажи повторы, чтобы продолжить тренировку.':'Введи число повторов или пропусти упражнение.';
         }
       }
       if (shown===last) return;
@@ -730,12 +742,12 @@
     function between(message) {
       count.blur();
       log.hidden=skip.hidden=true;
-      stop.textContent='Закончить тест';
+      stop.textContent=stopLabel;
       if (!steps[next] || Date.now()>=deadline) return close(steps[next]?'limit':'');
       if (Date.now()>=end) return advance();
       const following=steps[next];
       const change=following.side==='left' ? items.get(following.id).sideCues.change+' ' : '';
-      position.textContent='Дальше · упражнение '+following.number+' из '+ids.length;
+      position.textContent=workout?'Тест максимума · смени сторону':'Дальше · упражнение '+following.number+' из '+ids.length;
       hint.textContent=message;
       title.textContent=prompt(following);
       speak(change+'Дальше — '+title.textContent);
@@ -760,11 +772,22 @@
         return between('Справа — '+reps+'. Максимум сохраним после второй стороны.');
       }
       const row={id:step.id,counts:first?[first.count,reps]:[reps],seconds:first?[first.elapsed,elapsed]:[elapsed]};
+      if (workout) {
+        row.warmup=warmup;
+        row.finishedAt=started;
+      }
       const result=onSave([...rows,row]);
       if (result.error) return showError(result.error);
       rows.push(row);
       first=null;
       if (finish) return close();
+      if (workout) {
+        // Start the prepared audio within this tap for Safari.
+        dialog.onclose=null;
+        close('continue');
+        release();
+        return onFinish(rows.length,'continue');
+      }
       between('Сохранено '+Math.min(...row.counts)+' повт.'+(step.side?' на сторону.':'')+' '+result.forecast);
     }
     log.onsubmit=e=>{
@@ -775,7 +798,7 @@
     count.oninput=()=>{
       error.textContent='';
       count.removeAttribute('aria-invalid');
-      stop.textContent=canFinish()?'Записать и закончить':'Закончить тест';
+      stop.textContent=canFinish()?(workout?'Сохранить и выйти':'Записать и закончить'):stopLabel;
     };
     action.onclick=()=>{
       if (stage==='warmup') ready();
@@ -794,7 +817,7 @@
     dialog.oncancel=e=>{e.preventDefault();close();};
     function interrupt() {
       if (!dialog.open) return;
-      if (location.hash!=='#max-test') return close('leave');
+      if (location.hash!==origin) return close('leave');
       if (document.hidden) {
         if (stage==='work') return close('interrupted');
         pausedAt=Date.now();
@@ -810,18 +833,21 @@
         else tick();
       }
     }
-    dialog.onclose=()=>{
+    function release() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange',interrupt);
       window.removeEventListener('hashchange',interrupt);
       demo?.close();
       voice?.close();
       lock.close();
-      if (['limit','short'].includes(dialog.returnValue) || rows.length && !['leave','interrupted'].includes(dialog.returnValue)) {
+      if (['limit','short'].includes(dialog.returnValue) || rows.length && !['leave','interrupted','continue'].includes(dialog.returnValue)) {
         onPhase();
         setTimeout(onRelease,500);
       } else onRelease();
       dialog.remove();
+    }
+    dialog.onclose=()=>{
+      release();
       onFinish(rows.length,dialog.returnValue);
     };
     document.addEventListener('visibilitychange',interrupt);

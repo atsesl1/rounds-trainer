@@ -30,7 +30,7 @@
       due = n + (done % 2 ? 3 : 4);
     };
     const actual = new Map(history.map(entry => [ordinal(entry.date), entry.kind]));
-    const tests = new Set(liftTests(state,asOf).map(t=>ordinal(t.date)));
+    const tests = new Set(testDates(state,asOf).map(ordinal));
     const forecast = Math.max(ordinal(asOf), due);
     for (const [n, kind] of actual) {
       if (n >= forecast || n >= day) break;
@@ -189,7 +189,11 @@
 
   function slotBlock(h,slot) {
     const path = globalThis.RoundsCatalog.progressions[slot];
-    return h?.plan.blocks.find(b=>b.slot ? b.slot===slot : path.includes(b.id));
+    const match=b=>b.slot ? b.slot===slot : path.includes(b.id);
+    const block=h?.plan.blocks.find(match);
+    // Keep the actual variant when its normal work was replaced by a measurement.
+    const measured=h?.plan.measuredLift;
+    return block || (measured && match(measured) ? {id:measured.id,sets:0,reps:0} : undefined);
   }
 
   function sameTest(b,target) {
@@ -631,7 +635,7 @@
     // Test days have their own results and do not consume a lesson or count as a missed day.
     const testDays = new Set((Array.isArray(state.checks) ? state.checks : [])
       .filter(c=>c?.version && !c.after && validCheck(c) && c.date<=asOf).map(c=>c.date));
-    for (const test of liftTests(state,asOf)) testDays.add(test.date);
+    for (const date of testDates(state,asOf)) testDays.add(date);
     for (const h of history) testDays.delete(h.date);
     let next = state.month;
     const days = Array.from({length:month.length*7}, (_,i)=>{
@@ -758,6 +762,7 @@
   // A test measures a single clean set with the actual equipment. A side is a full set.
   const testProtocol = {maxSets:5, ready:10, rest:120, limit:limitSeconds,
     warmup:[{id:'march',seconds:120},{id:'cross-march',seconds:120},{id:'march',seconds:60}]};
+  const warmupSeconds=testProtocol.warmup.reduce((sum,w)=>sum+w.seconds,0);
 
   function liftTestSteps(ids) {
     if (!Array.isArray(ids) || !ids.length || ids.length>testProtocol.maxSets || new Set(ids).size!==ids.length) return [];
@@ -799,10 +804,17 @@
 
   function validLiftTest(test,start,date) {
     if (!test || !diaryDate(test.date,start,date) || !Array.isArray(test.rows) || test.rows.length>testProtocol.maxSets) return false;
+    if (test.embedded!==undefined && (test.embedded!==true || test.rows.length!==1)) return false;
     const sets=liftTestSteps(test.rows.map(r=>r?.id)).length;
     if (!sets) return false;
     const valid=test.rows.every(row=>{
       const item=globalThis.RoundsCatalog.items.find(i=>i.id===row.id);
+      if (test.embedded) {
+        const path=typeof row.slot==='string' && globalThis.RoundsCatalog.progressions[row.slot];
+        if (!Number.isInteger(row.warmup) || row.warmup<0 || row.warmup>warmupSeconds ||
+            (row.finishedAt!==undefined && (!Number.isSafeInteger(row.finishedAt) || row.finishedAt<1)) ||
+            (row.slot!==undefined && (!Array.isArray(path) || !path.includes(row.id)))) return false;
+      }
       return Array.isArray(row.counts) && Array.isArray(row.seconds) &&
         row.counts.length===(item.side?2:1) && row.seconds.length===row.counts.length &&
         row.counts.every(n=>Number.isInteger(n) && n>=1 && n<=200) &&
@@ -810,11 +822,16 @@
     });
     if (!valid) return false;
     const work=test.rows.flatMap(row=>row.seconds).reduce((a,b)=>a+b,0);
-    return work+sets*testProtocol.ready+(sets-1)*testProtocol.rest<=testProtocol.limit;
+    const extra=test.embedded ? test.rows[0].warmup+testProtocol.rest : 0;
+    return extra+work+sets*testProtocol.ready+(sets-1)*testProtocol.rest<=testProtocol.limit;
   }
 
   function liftTests(state,date=todayKey()) {
     return Array.isArray(state?.liftTests) ? state.liftTests.filter(t=>validLiftTest(t,state.start,date)) : [];
+  }
+
+  function testDates(state,date) {
+    return liftTests(state,date).filter(t=>!t.embedded).map(t=>t.date);
   }
 
   // Commit a snapshot of the completed movements against the diary from the start of this test.
@@ -828,6 +845,59 @@
     }
     const previous=Array.isArray(state.liftTests) ? state.liftTests : [];
     return {...state,liftMaxima,liftTests:[...previous,test]};
+  }
+
+  // A measured movement replaces its normal sets. Only the remaining work gets a
+  // fixed audio track. Its first two minutes cover recovery and preparation.
+  function workoutTest(state,p,date=todayKey()) {
+    if (!state || p.date!==date || p.kind!=='strength' || p.afterTest || !p.blocks.length ||
+        state.history.some(h=>h.date===date)) return;
+    const tests=liftTests(state,date).filter(t=>t.date===date);
+    const saved=tests.find(t=>t.embedded)?.rows[0];
+    const {items}=globalThis.RoundsCatalog;
+    const catalog=new Map(items.map(item=>[item.id,item]));
+    const past=pastSessions(state,date);
+    const previous=past.findLast(h=>h.kind==='strength');
+    if (!saved && (tests.length || p.reduced || p.restart || difficult(previous) || difficult(past.at(-1)) ||
+        p.blocks.some(b=>b.advanced || b.circuit && b.sets===1))) return;
+    const entries=strengthProfile(state,date,past)?.entries;
+    const candidates=saved ? [saved] : p.blocks.filter(b=>{
+      if (!b.reps || !weighted(catalog.get(b.id)) || b.testDate) return false;
+      const entry=entries?.get(b.id);
+      if (entry && !entry.expired) return false;
+      const last=past.findLast(h=>h.results.some(r=>r.id===b.id));
+      const result=last?.results.find(r=>r.id===b.id);
+      return !result || result.sets && result.effort!=='hard' && (!result.quality || result.quality==='clean');
+    });
+    for (const {id,slot} of candidates) {
+      const blocks=p.blocks.filter((b,i)=>b.id!==id && (i || catalog.get(b.id).group!=='warmup'));
+      if (!blocks.some(b=>b.reps || !b.relax && catalog.get(b.id).group==='sport')) continue;
+      const main={...p,blocks,afterTest:true};
+      main.seconds=workoutPhases(main).reduce((sum,phase)=>sum+phase.seconds,0);
+      main.minutes=Math.ceil(main.seconds/60);
+      const limit=limitSeconds-main.seconds;
+      const sides=catalog.get(id).side?2:1;
+      // Do not invite a rushed attempt just to fill the end of a long session.
+      const minimum=warmupSeconds+sides*(testProtocol.ready+120)+(sides-1)*testProtocol.rest;
+      if (saved ? sessionSeconds({...main,measuredLift:saved})>limitSeconds : limit<minimum) continue;
+      return {id,slot,main,limit,saved};
+    }
+  }
+
+  function sessionSeconds(p) {
+    const row=p.measuredLift;
+    if (!row) return p.seconds;
+    return p.seconds+row.warmup+row.seconds.reduce((a,b)=>a+b+testProtocol.ready,0)+
+      (row.seconds.length-1)*testProtocol.rest;
+  }
+
+  function applyWorkoutTest(state,plan,row,date=todayKey()) {
+    const test=workoutTest(state,plan,date);
+    if (!test || test.saved || row?.id!==test.id) return null;
+    const measured={...row,slot:test.slot};
+    const next=applyLiftTest(state,{date,embedded:true,rows:[measured]},date);
+    if (!next || sessionSeconds({...test.main,measuredLift:measured})>limitSeconds) return null;
+    return next;
   }
 
   // Manual entries never occupy a training day. Keep the existing floor record in place.
@@ -1464,6 +1534,16 @@
   function plan(state, date = todayKey(), asOf = todayKey()) {
     const saved = state.history?.find(entry => entry.date === date);
     if (saved?.plan) return saved.plan;
+    // Keep today's other sets identical on reload. The newly measured movement
+    // was selected without an active maximum and is removed by workoutTest.
+    if (date===asOf && state.liftTests?.length) {
+      const row=liftTests(state,asOf).find(t=>t.embedded && t.date===date)?.rows[0];
+      const entry=row && state.liftMaxima?.[row.id];
+      if (entry?.measured && entry.date===date) {
+        state={...state,liftMaxima:{...state.liftMaxima}};
+        delete state.liftMaxima[row.id];
+      }
+    }
     const past = pastSessions(state, date);
     const items = globalThis.RoundsCatalog.items;
     const byId = new Map(items.map(item => [item.id, item]));
@@ -1476,7 +1556,7 @@
     }
     const schedule = routine(state, date, asOf, past);
     const {kind: planned, next, done, moved} = schedule;
-    if (!saved && liftTests(state,asOf).some(t=>t.date===date)) {
+    if (!saved && testDates(state,asOf).includes(date)) {
       return {date,kind:'rest',title:'Тест максимумов',checkDay:true,blocks:[],seconds:0,minutes:0,transition,
         nextStrength:planned==='strength'?addDays(date,1):next,why:'Результаты теста сохранены отдельно.'};
     }
@@ -1593,6 +1673,11 @@
         for (const station of stations) if (lap<=station.sets) addSet(station, lap);
       }
     }
+    if (plan.afterTest && phases.length) {
+      const {id,set,sets}=phases[0];
+      phases.unshift({kind:'rest',id,set,sets,seconds:testProtocol.rest-transition,prepare:transition},
+        {kind:'transition',id,set,sets,seconds:transition,afterTest:true});
+    }
     return phases;
   }
 
@@ -1600,7 +1685,7 @@
     const phases = workoutPhases(plan);
     // Older plans can start with a round, with no preceding warm-up or transition.
     const first = phases[0];
-    if (first && globalThis.RoundsCatalog.items.find(item => item.id === first.id)?.group === 'sport') {
+    if (first?.kind==='work' && globalThis.RoundsCatalog.items.find(item => item.id === first.id)?.group === 'sport') {
       const {coaching,...round} = first;
       phases.unshift({...round, kind: 'ready', seconds: 5});
     }
@@ -1647,7 +1732,7 @@
   function roundCountdown(phase, next, seconds, itemsById) {
     if (seconds < 1 || seconds > 5) return '';
     const isRound = p => p?.kind === 'work' && itemsById.get(p.id)?.group === 'sport';
-    return isRound(phase) || isRound(next) ? countWords[seconds] : '';
+    return phase?.afterTest || isRound(phase) || isRound(next) ? countWords[seconds] : '';
   }
 
   function phaseAnnouncement(phase, item, block, seconds = phase?.seconds) {
@@ -1655,7 +1740,7 @@
     const cues=globalThis.RoundsCatalog.coach?.cues;
     const topic = phase.nextTopic ? ' Дальше — '+cues[phase.nextTopic]+'.'+
       (phase.nextResponse?' '+cues[phase.nextResponse]+'.':'') : '';
-    if (phase.kind === 'rest') return 'Отдых. ' + spokenTime(seconds) + '.' + topic;
+    if (phase.kind === 'rest') return 'Отдых. ' + spokenTime(seconds+(phase.prepare || 0)) + '.' + topic;
 
     const preparing = phase.kind === 'transition';
     let dose = block.reps > 0
@@ -1674,5 +1759,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

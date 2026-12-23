@@ -4,7 +4,7 @@
   // Keep the plan shown on the home screen ready for Safari's user-initiated play().
   let cached;
   function prepare(plan, voiceEnabled) {
-    const key = JSON.stringify([voiceEnabled, plan.date, plan.reduced, plan.transition, plan.blocks]);
+    const key = JSON.stringify([voiceEnabled, plan.date, plan.reduced, plan.transition, plan.afterTest, plan.blocks]);
     if (cached?.key === key) return cached;
     const entry = {key};
     cached = entry;

@@ -46,7 +46,7 @@
   const localToday = () => M.todayKey();
   const validKey = key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && M.todayKey(new Date(key+'T12:00:00'))===key;
   let state = null, rawState = null, storageIssue = '', activeDay = localToday(), view = '', historyFilter = '', pendingHistoryDate = '', recording = false;
-  let keepVariantOn = '';
+  let keepVariantOn = '', skipTestOn = '';
   const planFor = (s,date)=>M.plan(keepVariantOn===date ? {...s,keepVariantOn} : s,date);
   const inRange = (n,low,high) => Number.isInteger(n) && n>=low && n<=high;
   function validResult(row) {
@@ -70,6 +70,9 @@
     if (ids.size!==h.results.length) return false;
     const p = h.plan;
     if (p===undefined) return h.results.every(r=>!r.pairs || r.pairs.length===r.sets);
+    if (p?.measuredLift!==undefined && (p.kind!=='strength' || p.afterTest!==true ||
+        !M.validLiftTest({date:h.date,embedded:true,rows:[p.measuredLift]},h.date,h.date) ||
+        ids.has(p.measuredLift.id) || M.sessionSeconds(p)>1800)) return false;
     if (!p || p.date!==h.date || p.kind!==h.kind || !validKey(p.nextStrength) ||
         (p.month!==undefined && (!validKey(p.month) || p.month>p.date)) ||
         (p.daily!==undefined && typeof p.daily!=='boolean') ||
@@ -319,7 +322,7 @@
       const key = day.date;
       const lesson = planFor(preview,key);
       const label = day.done ? 'Записано' : key===now ? 'Сегодня' : '';
-      const kind = dayType(lesson)+' · '+length(lesson.seconds)+(lesson.reduced?' · Разгрузка':'');
+      const kind = dayType(lesson)+' · '+workoutDuration(lesson,active && key===now && selectedTest(s,lesson))+(lesson.reduced?' · Разгрузка':'');
       const content = '<span class="month-date">'+esc(dateFmt(key,{day:'numeric',month:'short'}))+'</span>'
         +'<span><strong>'+esc(lesson.title)+'</strong><span class="dose">'+kind+(label?' · '+label:'')+'</span></span>';
       if (!active) return '<div class="month-row">'+content+'</div>';
@@ -404,6 +407,36 @@
     if (loads.some(l=>l.includes('гантел'))) gear.push('<span>'+icon('dumbbell')+'2 гантели по 2 кг</span>');
     return '<div class="equipment">'+(gear.join('') || 'Без веса')+'</div>';
   }
+  function selectedTest(s,plan,test=M.workoutTest(s,plan)) {
+    if (test?.saved || skipTestOn!==plan.date) return test;
+  }
+  function recoveryElapsed(row,plan) {
+    if (!row?.finishedAt) return 0;
+    return Math.max(0,Math.min(M.testProtocol.rest-plan.transition,Math.floor((Date.now()-row.finishedAt)/1000)));
+  }
+  function workoutDuration(plan,test) {
+    if (!test) return length(M.sessionSeconds(plan));
+    if (!test.saved) return 'до 30 мин';
+    return 'осталось '+length(test.main.seconds-recoveryElapsed(test.saved,test.main));
+  }
+  function liftReceipt(row,forecast=false) {
+    const item=byId.get(row.id);
+    const next=forecast && maximumForecast(row.id,M.strengthProfile(state)?.entries.get(row.id),upcomingLifts(state).get(row.id));
+    return '<div class="lift-receipt"><strong>'+icon('check')+'Максимум сохранён</strong><p>'+
+      esc(item.name)+' · '+esc(item.load)+'</p><p>'+trialNumbers(row)+
+      (item.side?' · для расчёта '+Math.min(...row.counts):'')+'</p>'+
+      (next?'<p><strong>В плане · '+esc(next)+'</strong></p>':'')+'</div>';
+  }
+  function workoutTestCard(test) {
+    if (test.saved) return liftReceipt(test.saved,true);
+    const item=byId.get(test.id);
+    const disabled=skipTestOn===activeDay;
+    return '<section class="workout-test"><div class="test-heading"><h2>'+(disabled?'Сегодня без теста':'Тест максимума')+'</h2>'+
+      '<button class="text-btn" type="button" data-action="toggle-test">'+(disabled?'Вернуть тест':'Без теста')+'</button></div>'+
+      (disabled?'':'<div class="option-row"><div><strong>'+esc(item.name)+'</strong><span class="dose">'+esc(item.load)+
+      (item.side?' · 1 подход на сторону':' · Один подход')+'</span></div>'+previewButton(item)+'<div class="plan-technique" hidden></div></div>'+
+      '<p>После 5 минут разминки считай повторы, пока сохраняешь технику. Введи число на отдыхе. Тест заменит обычные подходы этого упражнения.</p>')+'</section>';
+  }
   function todayPage() {
     const s = state || M.openDiary(null), now = localToday(), p = planFor(s,activeDay);
     const logged = s.history.some(h=>h.date===activeDay);
@@ -440,7 +473,11 @@
     const auto = state && !p.routine && !p.month && !s.routine && !month;
     const program = p.daily ? dayType(p) : p.month ? 'Бокс и гири на месяц' : auto ? 'Автоплан' : '';
     const doneToday = month && logged && activeDay===now;
-    const meta = [logged?'Записано':program,date,!doneToday && p.seconds && length(p.seconds)].filter(Boolean).join('\u00a0· ');
+    const proposal=canStart && M.workoutTest(s,p,now);
+    const guided=proposal && selectedTest(s,p,proposal);
+    const planned=guided?.main || p;
+    const duration=workoutDuration(p,guided);
+    const meta = [logged?'Записано':program,date,!doneToday && p.seconds && duration].filter(Boolean).join('\u00a0· ');
     const note = p.month && p.routine ? '<p class="plan-note"><strong>'+lessonNumber(p)+'.</strong> '+esc(p.why)+'</p>'
       : (p.reduced || p.omitted) && !p.month ? '<p class="plan-note">'+esc(p.why)+'</p>' : '';
     let next = '';
@@ -458,17 +495,20 @@
     const test = activeDay===now ? checkLink('next') : '';
     const variantChoice = canStart && (p.blocks.some(b=>b.advanced) || keepVariantOn===activeDay) ?
       '<button class="text-btn" type="button" data-action="variant">'+(keepVariantOn===activeDay?'Вернуть усложнение':'Сегодня без усложнения')+'</button>' : '';
-    const workout = p.blocks.length ? gear+(p.daily?note:'')+(doneToday?'':brief)+variantChoice+(canStart?test:'')+exerciseList(p)
+    const special=proposal?workoutTestCard(proposal):p.measuredLift?liftReceipt(p.measuredLift,activeDay===now):'';
+    const workout = p.blocks.length ? gear+special+(p.daily && !guided?note:'')+(doneToday||guided?'':brief)+variantChoice+
+      (canStart&&!guided?test:'')+exerciseList(planned)+(guided?brief+test:'')
       +'<p class="transition-note">'+icon('clock')+'<span>На смену упражнения — '+length(p.transition)+'. Начинай, когда увидишь «Работа».</span></p>'
       : next || p.missed ? '' : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
     let actions = '';
     if (canStart) {
-      RoundsPlayer.prime(p);
+      RoundsPlayer.prime(planned);
       const unseen = p.blocks.filter(b=>!s.known.includes(b.id));
       const unfamiliar = unseen.find(b=>b.advanced);
       const familiar = unseen.length ? '<label class="choice day-confirm"><input type="checkbox" required id="day-familiar"><span>Мне знакомы эти движения'+(unfamiliar?', включая «'+esc(byId.get(unfamiliar.id).name)+'»':unseen.some(b=>b.id==='pair-squat')?', включая присед с двумя гирями по 12 кг':unseen.some(b=>b.id==='double-deadlift')?', включая тягу двух гирь по 12 кг':'')+'</span></label>' : '';
-      actions = '<div class="start-bar">'+familiar+'<button type="button" class="button" data-action="start">'+icon('play')+'Начать тренировку</button></div>'
-        +'<button type="button" class="text-btn" data-action="record">Записать результат '+icon('right')+'</button>';
+      actions = '<div class="start-bar">'+familiar+'<button type="button" class="button" data-action="start">'+icon('play')+
+        (proposal?.saved?'Продолжить тренировку':'Начать тренировку')+'</button></div>'
+        +'<button type="button" class="text-btn" data-action="record">'+(guided&&!proposal.saved?'Записать без таймера и теста':'Записать результат')+' '+icon('right')+'</button>';
     } else if (logged) {
       actions = '<button type="button" class="text-btn" data-action="history">Посмотреть запись '+icon('right')+'</button>';
     } else if (activeDay!==now) {
@@ -479,8 +519,8 @@
       +'<span><strong>Ещё один силовой подход</strong><span class="dose">В одном упражнении автоплана, если позволяет время. После тяжёлого или неполного занятия прибавку пропустим.</span></span></label>' : '';
     const books = auto ? '<div><a class="text-btn" href="#month">Открыть программу по книгам '+icon('right')+'</a></div>' : '';
     const title = doneToday ? 'На сегодня всё' : p.title;
-    const body = doneToday ? '<p>'+esc(p.title)+'&nbsp;· '+length(p.seconds)+'</p>'+next+brief+test+actions+'<details class="sources"><summary>План занятия '+icon('down')+'</summary>'+workout+methodCard(p)+'</details>'
-      : recovery+workout+next+actions+volume+books+(p.daily?'':note)+(!canStart && !month?test:'');
+    const body = doneToday ? '<p>'+esc(p.title)+'&nbsp;· '+duration+'</p>'+next+brief+test+actions+'<details class="sources"><summary>План занятия '+icon('down')+'</summary>'+workout+methodCard(p)+'</details>'
+      : recovery+workout+next+actions+volume+books+(p.daily||guided?'':note)+(!canStart && !month?test:'');
     return '<section class="workout"><p class="dateline">'+esc(meta)+'</p><h1>'+esc(title)+'</h1>'+body+'</section>'
       + weekPanel(s)+(doneToday?'':methodCard(p));
   }
@@ -639,7 +679,7 @@
   async function copyProgress() {
     const {sessions,start} = M.progress(state.history);
     const checks = measurements().filter(c=>c.date>=start).map(c=>c.date+' · Проверка · '+checkSummary(c));
-    const trials = M.liftTests(state).filter(t=>t.date>=start).map(t=>t.date+' · Тест максимумов\n'+trialSummary(t));
+    const trials = M.liftTests(state).filter(t=>t.date>=start).map(t=>t.date+(t.embedded?' · Тест в силовой':' · Тест максимумов')+'\n'+trialSummary(t));
     const text = ['Раунды · '+start+' — '+localToday(), ...checks,...trials,...sessions.map(h=>{
       const title = h.plan?.title || kinds[h.kind];
       const rows = h.results.filter(r=>byId.get(r.id).group!=='warmup').map(r=>{
@@ -663,7 +703,8 @@
   function nextWorkout(history) {
     const month = currentMonth(state), now = localToday();
     const date = month ? nextLesson(month) : scheduledDate(state);
-    const next = M.plan(state,date);
+    const plan=planFor(state,date), test=selectedTest(state,plan);
+    const next=test?.main || plan;
     const previous = history.find(h=>h.date<date && h.kind===next.kind && h.plan?.routine===next.routine && h.plan?.month===next.month);
     const comparisons = next.blocks.map(b=>{
       const item = byId.get(b.id), result = previous?.results.find(r=>r.id===b.id && r.sets);
@@ -674,7 +715,8 @@
       return '<div class="history-row"><div><strong>'+esc(item.name)+'</strong><span class="dose">'+(b.reps?'Повторы'+(item.side?' на сторону':''):'Время')+'</span></div>'
         +'<div class="history-change"><span><span class="sr-only">Результат </span>'+old+'</span>'+icon('arrow')+'<strong><span class="sr-only">План </span>'+goal+'</strong></div></div>';
     }).join('');
-    return '<section class="next-workout"><h2>'+esc(next.title)+'</h2><p class="routine-focus">План на '+(date===now?'сегодня':pretty(date))+' · '+length(next.seconds)+'</p>'
+    return '<section class="next-workout"><h2>'+esc(next.title)+'</h2><p class="routine-focus">План на '+(date===now?'сегодня':pretty(date))+' · '+workoutDuration(plan,test)+'</p>'
+      +(test && !test.saved?'<p>Тест после разминки · '+esc(byId.get(test.id).name)+'</p>':'')
       +(comparisons?'<p class="subtle">Результат за '+pretty(previous.date)+' и план на '+pretty(date)+'</p>'+comparisons:'')
       +'<p class="subtle">'+esc(next.why)+'</p><button type="button" class="text-btn" data-open-date="'+date+'">Открыть план '+icon('right')+'</button></section>';
   }
@@ -727,13 +769,14 @@
   function upcomingLifts(s) {
     const month=currentMonth(s);
     const first=month ? nextLesson(month) : scheduledDate(s);
+    const pending=M.liftTests(s).find(t=>t.embedded && t.date===first)?.rows[0];
     const upcoming=new Map(), seen=new Set();
     for (let i=0;i<(month ? 14 : 1);i++) {
       const plan=planFor(s,M.addDays(first,i));
       if ((plan.kind!=='strength' && !plan.omitted) || seen.has(plan.routine)) continue;
-      seen.add(plan.routine);
+      if (i || !pending) seen.add(plan.routine);
       for (const b of plan.blocks) {
-        if (!b.reps) continue;
+        if (!b.reps || !i && b.id===pending?.id) continue;
         const id=M.weighted(byId.get(b.id))?b.id:month?'pushup':null;
         if (id && !upcoming.has(id)) upcoming.set(id,{plan,block:b});
       }
@@ -847,7 +890,7 @@
   }
 
   function trialLink() {
-    return '<a class="text-btn check-link" href="#max-test">'+icon('weight')+'Тест максимумов'+icon('right')+'</a>';
+    return '<a class="text-btn check-link" href="#max-test">'+icon('weight')+'Отдельный тест максимумов'+icon('right')+'</a>';
   }
   function trialNumbers(row) {
     const set=i=>row.counts[i]+' повт. за '+clock(row.seconds[i]);
@@ -862,7 +905,7 @@
   function trialHistory(tests) {
     if (!tests.length) return '';
     return '<details class="sources check-history"><summary>Тесты максимумов · '+tests.length+icon('down')+'</summary>'+
-      tests.slice().reverse().map((test,i)=>'<p><strong>'+shortDate(test.date)+'</strong><span class="dose">'+
+      tests.slice().reverse().map((test,i)=>'<p><strong>'+shortDate(test.date)+(test.embedded?' · В силовой тренировке':'')+'</strong><span class="dose">'+
         esc(trialSummary(test))+'</span></p>'+(i?'':'<a class="text-btn" href="#max-results">Посмотреть нагрузку '+icon('right')+'</a>')).join('')+'</details>';
   }
   function trialResults(tests) {
@@ -888,7 +931,7 @@
           '<a class="text-btn" href="#max/'+row.id+'">'+esc(forecast || 'Уточнить максимум')+icon('right')+'</a></div>';
       }).join('')+
       '<h2>Ближайшее занятие</h2><button class="month-row next-lesson" type="button" data-open-date="'+date+'"><span><span class="dose">'+
-      pretty(date)+' · '+length(lesson.seconds)+'</span><strong>'+esc(lesson.title)+'</strong></span>'+icon('right')+'</button>'+
+      pretty(date)+' · '+workoutDuration(lesson,selectedTest(state,lesson))+'</span><strong>'+esc(lesson.title)+'</strong></span>'+icon('right')+'</button>'+
       '<p class="subtle">Для расчёта берём чистые повторы, для двух сторон — меньший результат. Время сохраняем для сравнения. Чтобы уточнить максимум, нажми на задание.</p>'+
       '<div class="load-links">'+maxLink()+'<button type="button" class="text-btn" data-action="history">В дневник '+icon('right')+'</button></div></section>';
   }
@@ -912,7 +955,7 @@
     }
     const others=C.items.filter(i=>M.weighted(i) && !selected.includes(i.id));
     return '<section class="check-body trial"><div class="page-head"><a class="text-btn" href="#max">'+icon('left')+'Мои максимумы</a>'+
-      '<h1>Тест максимумов</h1><p>Тест занимает день в плане. На отдыхе введи число чистых повторов.</p></div>'+
+      '<h1>Тест максимумов</h1><p>Этот тест займёт отдельный день. Для проверки одного упражнения во время силовой открой <a href="#today">«Сегодня»</a>.</p></div>'+
       '<p class="trial-time"><strong>До 30 мин</strong> · Разминка 5 мин · Отдых 2 мин</p>'+
       (done?'<p class="subtle">Сегодня уже есть запись. Лучше провести тест в отдельный день, когда восстановишься.</p>':'')+
       '<form id="trial-form" novalidate><fieldset class="options-list"><legend>Упражнения на тест</legend>'+selected.map(option).join('')+
@@ -1101,9 +1144,9 @@
     const week=currentMonth(state) ? weeklyPanel(M.weekReport(state)) : '';
     const head = '<div class="page-head"><h1 class="view-title">Дневник</h1>'+week+checkLink('next')+checks+'</div>';
     if (!history.length) return head+(checks?copyControls():'')+'<div class="empty-state"><h2>Пока нет тренировок</h2><p>После занятия нажми «Записать результат». Здесь появятся повторы, время и твоя оценка нагрузки.</p><button class="button" type="button" data-action="today">К плану на сегодня '+icon('arrow')+'</button></div>';
-    const used = new Set(history.flatMap(h=>h.results.map(r=>r.id)));
+    const used = new Set(history.flatMap(h=>h.results.map(r=>r.id).concat(h.plan?.measuredLift?.id || [])));
     if (!used.has(historyFilter)) historyFilter='';
-    const shown = history.filter(h=>!historyFilter || h.results.some(r=>r.id===historyFilter));
+    const shown = history.filter(h=>!historyFilter || h.plan?.measuredLift?.id===historyFilter || h.results.some(r=>r.id===historyFilter));
     return head+progressPanel(history)+nextWorkout(history)+'<div class="history-tools"><h2>Прошлые занятия · '+history.length+'</h2><label class="field">Упражнение<select id="history-filter"><option value="">Все упражнения</option>'+C.items.filter(i=>used.has(i.id)).map(i=>'<option value="'+i.id+'" '+(i.id===historyFilter?'selected':'')+'>'+esc(i.name)+'</option>').join('')+'</select></label></div>'
       +'<div class="history-cards">'+shown.map((h,index)=>{
         const title = h.plan?.title || kinds[h.kind];
@@ -1119,6 +1162,7 @@
         return '<details class="history-card" '+(expanded?'open':'')+'><summary class="routine-head" id="entry-'+h.date+'"><span><strong>'+esc(title)+'</strong>'
           +'<span class="dose">'+date+(h.plan?.number?' · '+lessonNumber(h.plan):'')+(h.plan?.goal?' · '+esc(C.goals[h.plan.goal].short):'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
           +(h.fit || h.note ? '<div class="entry-feedback">'+(h.fit?'<strong>'+fits[h.fit]+'</strong>':'')+(h.note?'<p>'+esc(h.note)+'</p>':'')+'</div>':'')
+          +(h.plan?.measuredLift && (!historyFilter || h.plan.measuredLift.id===historyFilter)?liftReceipt(h.plan.measuredLift,h.date===localToday()):'')
           +results+'<button class="text-btn" type="button" data-open-date="'+h.date+'">План этого занятия '+icon('right')+'</button></details>';
       }).join('')+'</div>';
   }
@@ -1187,7 +1231,36 @@
   }
   function startWorkout(plan) {
     closePlanDemo();
-    RoundsPlayer.open(plan, {...soundCues(),onRecord:()=>beginRecording(plan)});
+    const from=recoveryElapsed(plan.measuredLift,plan);
+    RoundsPlayer.open(plan, {...soundCues(),from,onRecord:()=>beginRecording(plan),
+      onClose:()=>{if (plan.measuredLift) render(true);}});
+  }
+  function measuredPlan(test,row) {
+    return {...test.main,measuredLift:row,why:'Контрольный подход заменил обычные подходы упражнения «'+byId.get(row.id).name+'».'};
+  }
+  function startWithTest(plan,test) {
+    closePlanDemo();
+    const original=state;
+    let measured;
+    RoundsPlayer.testMaxima([test.id],{...soundCues(),workout:test,
+      onSave([row]) {
+        const next=M.applyWorkoutTest(original,plan,row);
+        if (!next) return {error:'Проверь дату на телефоне и число повторов.'};
+        if (state!==original || !save(next)) return {error:state!==original?
+          'Дневник изменился в другой вкладке. Выйди и проверь записи.':'Не удалось сохранить. Освободи место и повтори.'};
+        measured=measuredPlan(test,next.liftTests.at(-1).rows[0]);
+        return {};
+      },
+      onFinish(saved,reason) {
+        if (reason==='leave' || view!=='today') return;
+        if (reason==='continue') return startWorkout(measured);
+        if (!saved) skipTestOn=activeDay;
+        render(true);
+        if (saved) show('Максимум сохранён. Основную часть можно продолжить сегодня.');
+        else if (reason==='limit' || reason==='short') show('Времени на тест больше нет. Незаконченный подход не записан.');
+        else if (reason==='interrupted') show('Тест прерван. Максимум не изменился.');
+      }
+    });
   }
 
   function recordPage() {
@@ -1196,6 +1269,7 @@
       p.daily && p.kind==='strength' ? 'Считай чистые повторы. В конце последнего подхода оцени, сколько ещё смог бы сделать без потери техники. Цель — 2–3 в запасе. Для двух сторон запиши меньший результат.' :
       templates.get(p.routine)?.check;
     return '<div class="page-head"><button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану</button><h1 class="view-title">Результат занятия</h1><p class="subtle">'+pretty(activeDay)+' · '+dayType(p)+'. Укажи фактическую нагрузку и выбери, как далось каждое выполненное упражнение. Чтобы пропустить упражнение, укажи 0 в первом поле.</p>'
+      +(p.measuredLift?liftReceipt(p.measuredLift,true):'')
       +(check?'<p class="plan-note"><strong>'+esc(p.title)+'.</strong> '+esc(check)+'</p>':'')
       +'</div><form id="result-form" class="panel log-panel">'+p.blocks.map(b=>{
       const i=byId.get(b.id), strength=i.group==='strength',last=lastResult(i.id,activeDay);
@@ -1335,6 +1409,15 @@
       return;
     }
     if (a==='copy-progress') { copyProgress(); return; }
+    if (a==='toggle-test') {
+      const familiar=document.getElementById('day-familiar')?.checked;
+      skipTestOn=skipTestOn===activeDay?'':activeDay;
+      render();
+      const input=document.getElementById('day-familiar');
+      if (input) input.checked=!!familiar;
+      main.querySelector('[data-action=toggle-test]')?.focus({preventScroll:true});
+      return;
+    }
     if (a==='variant') {
       keepVariantOn=keepVariantOn===activeDay?'':activeDay;
       render(true);
@@ -1365,8 +1448,11 @@
         if (!save({...state,known,pendingMoves:pendingMoves?.length?pendingMoves:undefined})) return;
         check.closest('label').remove();
       }
-      if (a==='start') startWorkout(plan);
-      else beginRecording(plan);
+      const test=selectedTest(state,plan);
+      if (a==='start' && test && !test.saved) return startWithTest(plan,test);
+      const actual=test?.saved?measuredPlan(test,test.saved):plan;
+      if (a==='start') startWorkout(actual);
+      else beginRecording(actual);
     }
     else if (a==='history') { historyFilter='';pendingHistoryDate=view==='check'?'':activeDay;go('history'); }
     else if (Object.hasOwn(views,a)) go(a);

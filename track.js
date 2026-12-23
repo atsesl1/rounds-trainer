@@ -25,7 +25,7 @@
 
   function phaseClips(phase, block, item) {
     if (phase.kind === 'ready') return [];
-    if (phase.kind === 'rest') return ['rest', 'time:' + phase.seconds];
+    if (phase.kind === 'rest') return ['rest', 'time:' + (phase.seconds+(phase.prepare || 0))];
     const name = 'name:' + item.id;
     const dose = block.reps ? ['reps:' + block.reps] : ['time:' + block.work];
     if (block.pairs && !phase.coaching?.response) dose.push('target','pairs:' + block.pairs);
