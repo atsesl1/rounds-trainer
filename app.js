@@ -47,7 +47,7 @@
   const localToday = () => M.todayKey();
   const validKey = key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && M.todayKey(new Date(key+'T12:00:00'))===key;
   let state = null, rawState = null, storageIssue = '', activeDay = localToday(), view = '', historyFilter = '', pendingHistoryDate = '', recording = false;
-  let keepVariantOn = '', skipTestOn = '', cameraRows;
+  let keepVariantOn = '', skipTestOn = '', cameraRows, liftRows;
   const planFor = (s,date)=>M.plan(keepVariantOn===date ? {...s,keepVariantOn} : s,date);
   const inRange = (n,low,high) => Number.isInteger(n) && n>=low && n<=high;
   function validResult(row) {
@@ -63,6 +63,7 @@
           r.set<=row.sets && (!i || row.camera[i-1].set<r.set)))) return false;
     if (row.perSet!==undefined && (!Array.isArray(row.perSet) || row.perSet.length!==row.sets ||
         !row.perSet.every(n=>inRange(n,1,200)) || (row.sets && Math.min(...row.perSet)!==row.reps))) return false;
+    if (row.liftCamera!==undefined && !RoundsLifting.valid(row.id,row.liftCamera,row.perSet)) return false;
     return row.sets && byId.get(row.id).group==='strength' ? row.reps>0 : row.reps===0;
   }
   function validSession(h) {
@@ -430,7 +431,7 @@
     const next=forecast && maximumForecast(row.id,M.strengthProfile(state)?.entries.get(row.id),upcomingLifts(state).get(row.id));
     return '<div class="lift-receipt"><strong>'+icon('check')+'Максимум сохранён</strong><p>'+
       esc(item.name)+' · '+esc(item.load)+'</p><p>'+trialNumbers(row)+
-      (item.side?' · для расчёта '+Math.min(...row.counts):'')+'</p>'+
+      (item.side?' · для расчёта '+Math.min(...row.counts):'')+'</p>'+liftReport(row)+
       (next?'<p><strong>В плане · '+esc(next)+'</strong></p>':'')+'</div>';
   }
   function workoutTestCard(test) {
@@ -441,7 +442,7 @@
       '<button class="text-btn" type="button" data-action="toggle-test">'+(disabled?'Вернуть тест':'Без теста')+'</button></div>'+
       (disabled?'':'<div class="option-row"><div><strong>'+esc(item.name)+'</strong><span class="dose">'+esc(item.load)+
       (item.side?' · 1 подход на сторону':' · Один подход')+'</span></div>'+previewButton(item)+'<div class="plan-technique" hidden></div></div>'+
-      '<p>После 5 минут разминки считай повторы, пока сохраняешь технику. Введи число на отдыхе. Тест заменит обычные подходы этого упражнения.</p>')+'</section>';
+      '<p>После 5 минут разминки выполняй повторы, пока сохраняешь технику. На отдыхе подтверди число. Тест заменит обычные подходы этого упражнения.</p>')+'</section>';
   }
   function todayPage() {
     const s = state || M.openDiary(null), now = localToday(), p = planFor(s,activeDay);
@@ -502,7 +503,8 @@
     const variantChoice = canStart && (p.blocks.some(b=>b.advanced) || keepVariantOn===activeDay) ?
       '<button class="text-btn" type="button" data-action="variant">'+(keepVariantOn===activeDay?'Вернуть усложнение':'Сегодня без усложнения')+'</button>' : '';
     const special=proposal?workoutTestCard(proposal):p.measuredLift?liftReceipt(p.measuredLift,activeDay===now):'';
-    const camera=canStart && shadow && !guided ? cameraOption():'';
+    const weighted=planned.blocks.some(b=>M.weighted(byId.get(b.id))) || (guided && !guided.saved);
+    const camera=canStart && (weighted || shadow) ? cameraOption(weighted,!!shadow):'';
     const workout = p.blocks.length ? gear+camera+special+(p.daily && !guided?note:'')+(doneToday||guided?'':brief)+variantChoice+
       (canStart&&!guided?test:'')+exerciseList(planned)+(guided?brief+test:'')
       +'<p class="transition-note">'+icon('clock')+'<span>На смену упражнения — '+length(p.transition)+'. Начинай, когда увидишь «Работа».</span></p>'
@@ -618,6 +620,8 @@
       row('Техника','Отметки «Техника сохранилась»',c.rated?c.clean+' из '+c.rated:'Нет оценок')+
       row('Нагрузка','Дни с трудностями',c.hard+' из '+c.sessions)+
       (profile?.rated && !profile.expired ? row('Запас 2–3 повтора','Силовые упражнения в рабочем диапазоне',profile.working+' из '+profile.rated) : '')+
+      (c.liftCamera ? row('Камера · силовые','На проверку, в том числе по обеим сторонам',
+        c.liftCamera.flagged+' из '+c.liftCamera.reps) : '')+
       '<h3>Силовая выносливость</h3>'+
       (lifts.length ? lift(lifts[0]) : '<p class="subtle">Для сравнения нужны все подходы с отметкой «Техника сохранилась» в обычной тренировке.</p>')+
       (lifts.length>1 ? '<details class="sources"><summary>Другие результаты · '+(lifts.length-1)+icon('down')+'</summary>'+
@@ -647,6 +651,7 @@
       (current.camera?'<p class="subtle">В разбор вошли подтверждённые раунды с видимостью рук от 85% времени. Всего раундов — '+current.camera.rounds+
         '. Проверяем порядок ударов и возврат в защиту до следующей команды.'+
         (current.camera.unknown?' Не удалось различить связок — '+current.camera.unknown+'. Их пропускаем.':'')+'</p>':'')+
+      (current.liftCamera?'<p class="subtle">В разбор силовых вошли подтверждённые подходы с хорошей видимостью. Считаем обе стороны. Если в двух сопоставимых занятиях повторилось одно замечание, прибавку для этого движения отложим.</p>':'')+
       '<p class="subtle">Технику оцениваешь ты в силовых и бою с тенью. День с отметкой «Тяжело», ухудшением техники, неполным заданием или просьбой «Хочу легче» учитываем один раз. По этим сигналам программа снижает нагрузку. Усталость напрямую она не измеряет.</p></details>';
     return '<section class="progress week-review"><h2>Разбор за 7 дней</h2><p class="routine-focus">'+shortDate(start)+' — '+shortDate(asOf)+
       ' · '+current.sessions+' '+plural(current.sessions,'занятие','занятия','занятий')+'</p>'+
@@ -934,7 +939,8 @@
     if (!tests.length) return '';
     return '<details class="sources check-history"><summary>Тесты максимумов · '+tests.length+icon('down')+'</summary>'+
       tests.slice().reverse().map((test,i)=>'<p><strong>'+shortDate(test.date)+(test.embedded?' · В силовой тренировке':'')+'</strong><span class="dose">'+
-        esc(trialSummary(test))+'</span></p>'+(i?'':'<a class="text-btn" href="#max-results">Посмотреть нагрузку '+icon('right')+'</a>')).join('')+'</details>';
+        esc(trialSummary(test))+'</span></p>'+test.rows.map(r=>liftReport(r,true)).join('')+
+        (i?'':'<a class="text-btn" href="#max-results">Посмотреть нагрузку '+icon('right')+'</a>')).join('')+'</details>';
   }
   function trialResults(tests) {
     const test=tests.at(-1), previous=new Map();
@@ -953,7 +959,7 @@
         const forecast=maximumForecast(row.id,entries?.get(row.id),next);
         const change=last===n?'без изменений':(n>last?'+':'−')+Math.abs(n-last)+' повт.';
         return '<div class="check-line"><div class="section-line"><h2>'+esc(item.name)+'</h2><strong>'+n+' повт.'+(item.side?' на сторону':'')+'</strong></div>'+
-          '<span class="dose">'+esc(item.load)+' · '+trialNumbers(row)+'</span>'+
+          '<span class="dose">'+esc(item.load)+' · '+trialNumbers(row)+'</span>'+liftReport(row)+
           (last?'<span class="dose">Прошлый тест — '+last+' · '+change+'</span>':'')+
           (next?'':'<span class="dose">В ближайших занятиях этого движения нет.</span>')+
           '<a class="text-btn" href="#max/'+row.id+'">'+esc(forecast || 'Уточнить максимум')+icon('right')+'</a></div>';
@@ -986,14 +992,14 @@
       '<h1>Тест максимумов</h1><p>Этот тест займёт отдельный день. Для проверки одного упражнения во время силовой открой <a href="#today">«Сегодня»</a>.</p></div>'+
       '<p class="trial-time"><strong>До 30 мин</strong> · Разминка 5 мин · Отдых 2 мин</p>'+
       (done?'<p class="subtle">Сегодня уже есть запись. Лучше провести тест в отдельный день, когда восстановишься.</p>':'')+
-      '<form id="trial-form" novalidate><fieldset class="options-list"><legend>Упражнения на тест</legend>'+selected.map(option).join('')+
+      cameraOption(true,false)+'<form id="trial-form" novalidate><fieldset class="options-list"><legend>Упражнения на тест</legend>'+selected.map(option).join('')+
       '<details class="sources trial-more"><summary>Другие упражнения · '+others.length+icon('down')+'</summary>'+
       [...new Set(others.map(i=>i.load))].map(load=>'<h3>'+esc(load)+'</h3>'+others.filter(i=>i.load===load).map(i=>option(i.id)).join('')).join('')+'</details></fieldset>'+
       '<p class="subtle">Можно заменить упражнения. Каждая сторона занимает один подход. В план пойдёт меньший результат.</p>'+
       '<details class="sources trial-how"><summary>Как проходить тест '+icon('down')+'</summary>'+
       '<p>Выбери знакомые движения. Сначала предлагаем упражнения из ближайших занятий, для которых ещё нет максимума. Остальные можно проверить в другой день.</p>'+
       '<p>Секундомер идёт вверх. Остановись, когда следующий повтор уже не получится чисто. Поставь вес и нажми «Подход закончен». В марше один шаг считается за повтор.</p>'+
-      '<p>На отдыхе введи число и нажми «Готово». После двух сторон сохраним оба результата. Если подход не получился, пропусти его. Уже записанные упражнения останутся в дневнике.</p>'+
+      '<p>На отдыхе проверь число и подтверди результат. При плохой видимости укажи свой счёт. После двух сторон сохраним оба результата. Если подход не получился, пропусти его. Уже записанные упражнения останутся в дневнике.</p>'+
       '<p>Сохраним очередное занятие и пересчитаем нагрузку. На старте берём 40% максимума в пределах лимита упражнения. При 1–2 повторах движение пропустим. В день проверки на время у неё приоритет для тех же движений.</p>'+
       '<p>Время и правила расчёта выбраны для «Раундов». Держи экран открытым. При боли, головокружении или потере контроля прекрати тест.</p>'+
       '<a href="https://www.mayoclinic.org/healthy-lifestyle/fitness/in-depth/weight-training/art-20045842" target="_blank" rel="noopener noreferrer">Mayo Clinic · Разминка и техника</a></details>'+
@@ -1017,8 +1023,7 @@
     if (!form.elements.familiar.checked) return formError('trial-error-form','Подтверди, что знаком с движениями и готов к тесту.',form.elements.familiar);
     const date=localToday(), original=state;
     let expected=state;
-    closePlanDemo();
-    RoundsPlayer.testMaxima(ids,{...soundCues(),
+    launch('Начать тест',camera=>RoundsPlayer.testMaxima(ids,{...soundCues(),camera,
       onSave(rows) {
         const next=M.applyLiftTest(original,{date,rows});
         if (!next) return {error:'Проверь число повторов и дату на телефоне.'};
@@ -1036,7 +1041,7 @@
         else if (reason==='interrupted') show('Подход прерван. Подтверждённые результаты сохранены.');
         else if (!saved) show('Тест завершён без записей. Максимумы не изменились.');
       }
-    });
+    }),ids);
   }
 
   function testExercises(variants) {
@@ -1047,16 +1052,19 @@
         previewButton(item)+'<div class="plan-technique" hidden></div></div>';
     }).join('');
   }
-  function cameraOption() {
+  function cameraOption(weighted=false,box=true) {
+    const what=weighted ? 'Счёт повторов, амплитуда, паузы и темп.'+(box?' В боксе — удары и защита.':'') : 'Порядок ударов, защита и темп.';
+    const setup=weighted ? 'Встань в полный рост.'+(box?' Затем пробей двойку.':'')+' Счёт примерный. Вес и безопасность движения камера не определяет.' : 'Перед стартом пробей двойку.';
     return '<div class="camera-option"><button type="button" class="camera-toggle" role="switch" aria-checked="false" aria-describedby="camera-info" data-action="camera">'+
-      icon('camera')+'<span>Проверять камерой</span><span class="camera-switch" aria-hidden="true"></span></button>'+
-      '<p class="subtle" id="camera-info">Порядок ударов, защита и темп. Замечания только на отдыхе.</p>'+
-      '<p class="subtle" id="camera-privacy" hidden>Перед стартом пробей двойку. Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
+      icon('camera')+'<span>'+(weighted?'Считать повторы камерой':'Проверять камерой')+'</span><span class="camera-switch" aria-hidden="true"></span></button>'+
+      '<p class="subtle" id="camera-info">'+what+' Замечания только на отдыхе.</p>'+
+      '<p class="subtle" id="camera-privacy" hidden>'+setup+' Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
   }
-  function launch(label,run) {
+  function launch(label,run,ids,workout) {
     closePlanDemo();
-    if (main.querySelector('.camera-toggle[aria-checked=true]')) RoundsCamera.setup(label,run);
-    else run();
+    if (!main.querySelector('.camera-toggle[aria-checked=true]')) return run();
+    if (workout?.blocks.some(b=>RoundsLifting.kind(b.id))) RoundsPlayer.prime({...workout,liftBreaks:true});
+    RoundsCamera.setup(label,run,ids);
   }
   function cameraReport(rows,open=false) {
     if (!rows?.length) return '';
@@ -1068,6 +1076,18 @@
   }
   function checkCamera(c) {
     return M.pacedCheck(c) ? cameraReport(c.rounds.map(r=>r.camera).filter(Boolean)):'';
+  }
+  function liftReport(row,name=false) {
+    if (!row.liftCamera) return '';
+    return '<details class="camera-report sources"><summary>Камера · '+
+      (name?esc(byId.get(row.id).name):'Подтверждённый счёт')+icon('down')+'</summary>'+
+      row.liftCamera.map(({set,parts})=>{
+        const detail=parts.flatMap((p,index)=>p.issues.map(([n,key])=>
+          (parts.length===2?(index?'Слева ':'Справа '):'')+'№ '+n+' · '+RoundsLifting.issues[key][0].toLowerCase()));
+        return '<div class="camera-row"><strong>'+(row.counts?'':'Подход '+set+' · ')+
+          esc(RoundsCamera.liftLine({id:row.id,parts}))+'</strong>'+
+          (detail.length?'<span class="dose">'+esc(detail.join('. '))+'</span>':'')+'</div>';
+      }).join('')+'</details>';
   }
   function checkForm(a) {
     const box = a.kind==='boxing';
@@ -1216,7 +1236,7 @@
     const options = box?'':'<div class="check-variants"><label class="field">Тяга с пола<select name="load"><option value="one">1 гиря · 12 кг</option><option value="two">2 гири по 12 кг</option></select></label>'+
       '<label class="field">Отжимания<select name="press"><option value="knees">С колен</option><option value="full" '+(full?'selected':'')+'>От пола</option></select></label></div>';
     const instructions = box?'Опоздал или перепутал удары — один пропуск. Не догоняй. На отдыхе проверь счёт и отметь усилие.':
-      'Лимита повторов нет. Считай только полные движения с одинаковой амплитудой, которые успел закончить до сигнала. На отдыхе запиши результат. Между подходами — 2 минуты.';
+      'Камеру можно включить для тяг. Отжимания посчитай сам. Учитывай только полные движения, которые успел закончить до сигнала. На отдыхе проверь число. Между подходами — 2 минуты.';
     const rule = box?'Для следующего раунда выполни хотя бы 90% связок без тяжёлого усилия. Минимум по раундам — '+M.paceTest.steps.map(s=>s.minimum).join(', ')+'. Ответь до отсчёта последних 5 секунд отдыха. Иначе ускорения не будет.</p>'+
       '<p>Двойка, блок с ответной двойкой и четыре прямых — три отдельные связки. Камера предложит счёт. Если часть движений не видна, укажи пропуски сам. План учитывает итоговые числа после сохранения.</p>'+
       '<p>Самый быстрый ритм, который ты удержал, задаёт длину трёх стартовых раундов — 60, 90 или 120 секунд. Для обычной тренировки пересчитаем связки в пары ударов. На каждый пропуск вычтем по две пары. Возьмём 80% полученного темпа, если было легко, и 70%, если пришлось поработать.</p>'+
@@ -1227,7 +1247,7 @@
     return heading+'<form id="check-start" class="check-body" data-kind="'+kind+'"><div class="check-picker" role="group" aria-label="Вид нагрузки">'+picker+'</div>'+
       '<div class="section-line"><h2>'+task.task+'</h2><span class="dose">'+(box?'до 9 мин 05 с':'15 мин 35 с')+'</span></div>'+
       (done?'<p class="plan-note">Сегодня уже есть запись. Оставь тест на другой день, когда восстановишься.</p>':'')+
-      (box?paceIntro()+cameraOption():options+'<div class="check-exercises">'+testExercises({full})+'</div><div class="load-links">'+maxLink()+trialLink()+'</div>')+'<p>'+instructions+'</p>'+
+      (box?paceIntro()+cameraOption():options+cameraOption(true,false)+'<div class="check-exercises">'+testExercises({full})+'</div><div class="load-links">'+maxLink()+trialLink()+'</div>')+'<p>'+instructions+'</p>'+
       '<p class="subtle">'+(box?'Голос включён. Не блокируй экран. ':'Двигайся плавно. Две гири выбирай, только если уже работал с этим весом. Оставь экран открытым. ')+(done?'':'Тест займёт отдельный день. ')+'При боли, головокружении или потере контроля остановись.</p>'+
       '<label class="choice"><input type="checkbox" required>Я размялся 5–10 минут, знаю движения и хорошо себя чувствую</label>'+
       '<button class="button" type="submit">Начать проверку</button>'+
@@ -1260,7 +1280,7 @@
           const b=h.plan?.blocks.find(b=>b.id===r.id);
           const label = b?.coach && !h.plan.reduced ? coachLabel(b) : b?.advanced ? 'Новый вариант' : '';
           return '<div class="history-row"><div><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+(label?' · '+esc(label):'')+'</span></div>'
-            +'<div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+rating(r)+'</span>':'')+'</div></div>'+cameraReport(r.camera);
+            +'<div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+rating(r)+'</span>':'')+'</div></div>'+cameraReport(r.camera)+liftReport(r);
         }).join('');
         return '<details class="history-card" '+(expanded?'open':'')+'><summary class="routine-head" id="entry-'+h.date+'"><span><strong>'+esc(title)+'</strong>'
           +'<span class="dose">'+date+(h.plan?.number?' · '+lessonNumber(h.plan):'')+(h.plan?.goal?' · '+esc(C.goals[h.plan.goal].short):'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
@@ -1273,7 +1293,7 @@
     return state.history.filter(h=>h.date<date).sort((a,b)=>b.date.localeCompare(a.date)).map(h=>({date:h.date,result:h.results.find(r=>r.id===id && r.sets>0)})).find(x=>x.result);
   }
 
-  function beginRecording(plan,observations) {
+  function beginRecording(plan,observations,lifts) {
     if (!state || plan.date < state.start || state.history.some(h=>h.date===plan.date)) {
       go('today');
       show('Проверь дневник перед записью результата.');
@@ -1283,6 +1303,7 @@
     activeDay = plan.date;
     recording = plan;
     cameraRows=observations;
+    liftRows=lifts;
     render(true);
   }
 
@@ -1333,19 +1354,20 @@
       },
     };
   }
-  function startWorkout(plan) {
+  function startWorkout(plan,existing) {
     const from=recoveryElapsed(plan.measuredLift,plan);
-    launch('Начать тренировку',camera=>RoundsPlayer.open(plan, {...soundCues(),from,camera,onRecord:rows=>beginRecording(plan,rows),
-      onClose:()=>{if (plan.measuredLift) render(true);}}));
+    const start=camera=>RoundsPlayer.open(plan, {...soundCues(),from,camera,onRecord:(rows,lifts)=>beginRecording(plan,rows,lifts),
+      onClose:()=>{if (plan.measuredLift) render(true);}});
+    if (existing!==undefined) start(existing);
+    else launch('Начать тренировку',start,plan.blocks.map(b=>b.id),plan);
   }
   function measuredPlan(test,row) {
     return {...test.main,measuredLift:row,why:'Контрольный подход заменил обычные подходы упражнения «'+byId.get(row.id).name+'».'};
   }
   function startWithTest(plan,test) {
-    closePlanDemo();
     const original=state;
     let measured;
-    RoundsPlayer.testMaxima([test.id],{...soundCues(),workout:test,
+    launch('Начать тренировку',camera=>RoundsPlayer.testMaxima([test.id],{...soundCues(),workout:test,camera,
       onSave([row]) {
         const next=M.applyWorkoutTest(original,plan,row);
         if (!next) return {error:'Проверь дату на телефоне и число повторов.'};
@@ -1354,16 +1376,44 @@
         measured=measuredPlan(test,next.liftTests.at(-1).rows[0]);
         return {};
       },
-      onFinish(saved,reason) {
-        if (reason==='leave' || view!=='today') return;
-        if (reason==='continue') return startWorkout(measured);
+      onFinish(saved,reason,session) {
+        if (reason==='leave' || view!=='today') return session?.close();
+        if (reason==='continue') return startWorkout(measured,session || null);
         if (!saved) skipTestOn=activeDay;
         render(true);
         if (saved) show('Максимум сохранён. Основную часть можно продолжить сегодня.');
         else if (reason==='limit' || reason==='short') show('Времени на тест больше нет. Незаконченный подход не записан.');
         else if (reason==='interrupted') show('Тест прерван. Максимум не изменился.');
       }
+    }),plan.blocks.map(b=>b.id),test.main);
+  }
+
+  function reviewSets(field) {
+    const host=field.querySelector('.lift-sets');
+    if (!host) return;
+    const id=field.dataset.id, n=field.elements.sets.valueAsNumber;
+    if (!inRange(n,0,20)) return;
+    const block=recording.blocks.find(b=>b.id===id);
+    for (let set=host.childElementCount+1;set<=n;set++) {
+      const observed=liftRows.find(r=>r.id===id && r.set===set);
+      const group=document.createElement('div');
+      group.className='lift-set';
+      group.innerHTML='<label class="field">'+(block.circuit?'Круг ':'Подход ')+set+
+        '<input type="text" inputmode="numeric" name="liftCount" required autocomplete="off"></label>'+
+        '<div class="lift-review"></div>';
+      if (observed) {
+        const manual=observed.parts.some(p=>p.reason);
+        group.querySelector('input').value=observed.accepted ?? (manual?'':RoundsLifting.score(observed.parts));
+        RoundsCamera.review(group.querySelector('.lift-review'),observed);
+      } else group.querySelector('.lift-review').textContent='Нет счёта камеры. Укажи число вручную.';
+      host.append(group);
+    }
+    [...host.children].forEach((group,i)=>{
+      group.hidden=i>=n;
+      group.querySelector('input').disabled=i>=n;
     });
+    const confirm=field.elements.confirmLifts;
+    if (confirm) confirm.disabled=n===0;
   }
 
   function recordPage() {
@@ -1385,6 +1435,16 @@
         '<label class="choice camera-confirm"><input type="checkbox" name="confirmCamera">Учесть разбор камеры в программе</label>'+
         '<p class="subtle">Подтверди, если согласен. После двух занятий с одинаковой трудностью тренер изменит первый раунд. При плохой видимости счёт вводишь ты.</p>' : '';
       const measured = p.daily && (strength || b.id==='shadow-boxing');
+      const observed=liftRows?.filter(r=>r.id===i.id);
+      const counted=observed?.length;
+      const counts=counted ? '' : '<label class="field">'+(strength?countsLabel:unit)+
+        (strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':
+          '<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label>';
+      const checkSets=counted ? '<p class="subtle">Проверь '+(i.side?'меньшее число на каждую сторону':'число чистых повторов')+
+        ' в каждом подходе.</p><div class="lift-sets"></div>'+
+        (observed.some(r=>r.parts.every(p=>!p.reason)) ?
+          '<label class="choice camera-confirm"><input type="checkbox" name="confirmLifts">Учесть разбор камеры в программе</label>'+
+          '<p class="subtle">Если замечание повторится два занятия подряд, отложим прибавку. Для подходов с исправлениями сохраним только твой счёт.</p>':'') : '';
       const useReserve = measured && strength;
       const quality = measured ? '<label class="field">'+(strength || p.reduced?'Техника':'Техника и команды')+
         '<select name="quality" required><option value="">Как получилось?</option><option value="clean">Всё чисто</option>'+
@@ -1392,11 +1452,10 @@
       return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend>'+
         '<p class="subtle">'+esc(i.load)+' · В плане '+esc(dose(i,b))+(b.coach && !p.reduced?' · '+esc(coachLabel(b)):'')+'</p>'+
         (last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+' · '+esc(resultDose(last.result,i))+' · '+rating(last.result)+'</p>':'')+
-        review+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label>'+
-        '<label class="field">'+(strength?countsLabel:unit)+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label>'+
+        review+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label>'+counts+
         '<label class="field">'+(useReserve?'Запас повторов':'Усилие')+'<select name="effort" required><option value="">'+(useReserve?'Сколько ещё?':'Как далось?')+'</option>'+
         Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+(useReserve?reserve[v]:n)+'</option>').join('')+'</select></label></div>'+
-        (strength?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех '+(b.circuit?'кругов':'подходов')+' или повторы через запятую.</p>':'')+quality+pairs+'</fieldset>';
+        (strength&&!counted?'<p class="subtle input-hint" id="hint-'+i.id+'">Одно число для всех '+(b.circuit?'кругов':'подходов')+' или повторы через запятую.</p>':'')+checkSets+quality+pairs+'</fieldset>';
     }).join('')+'<fieldset class="options-list workout-fit"><legend>Как тебе занятие?</legend>'
       +'<p class="subtle" id="fit-hint">Можно пропустить. Если выберешь «Хочу легче», облегчим следующее занятие.</p>'
       +'<div class="fit-choices">'+Object.entries({...fits,'':'Без оценки'}).map(([v,n])=>'<label><input type="radio" name="fit" value="'+v+'" '+(v?'':'checked')+' aria-describedby="fit-hint">'+n+'</label>').join('')+'</div>'
@@ -1428,10 +1487,12 @@
     closePlanDemo();
     view=route();
     if (recording && (!state || activeDay!==recording.date || state.history.some(h=>h.date===activeDay))) recording=false;
+    if (!recording) liftRows=cameraRows=undefined;
     nav();
     const warning=storageIssue?'<p role="alert" class="status-box">'+esc(storageIssue)+'</p>':'';
     main.innerHTML=warning+(view==='max-test'||view==='max-results'?trialPage():view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
+    if (recording && liftRows?.length) main.querySelectorAll('.result-row').forEach(reviewSets);
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
     if (view==='check' && main.querySelector('.pace-preview')) RoundsTrack.preload().catch(()=>{});
     if (view==='max-test' || view==='max-results') {
@@ -1529,19 +1590,16 @@
       return;
     }
     if (a==='copy-progress') { copyProgress(); return; }
-    if (a==='toggle-test') {
+    if (a==='toggle-test' || a==='variant') {
       const familiar=document.getElementById('day-familiar')?.checked;
-      skipTestOn=skipTestOn===activeDay?'':activeDay;
-      render();
+      const camera=main.querySelector('.camera-toggle[aria-checked=true]');
+      if (a==='toggle-test') skipTestOn=skipTestOn===activeDay?'':activeDay;
+      else keepVariantOn=keepVariantOn===activeDay?'':activeDay;
+      render(a==='variant');
       const input=document.getElementById('day-familiar');
-      if (input) input.checked=!!familiar;
-      main.querySelector('[data-action=toggle-test]')?.focus({preventScroll:true});
-      return;
-    }
-    if (a==='variant') {
-      keepVariantOn=keepVariantOn===activeDay?'':activeDay;
-      render(true);
-      main.querySelector('[data-action=variant]')?.focus({preventScroll:true});
+      if (input && a==='toggle-test') input.checked=!!familiar;
+      if (camera) main.querySelector('.camera-toggle')?.click();
+      main.querySelector('[data-action='+a+']')?.focus({preventScroll:true});
       return;
     }
     if ((a==='stop-month' && state?.month) || (a==='auto' && state)) {
@@ -1615,6 +1673,7 @@
       const hint=row.querySelector('#pairs-hint');
       if (hint) hint.textContent=pairHint(recording.blocks.find(b=>b.id===row.dataset.id),e.target.valueAsNumber);
       if (row.elements.confirmCamera) fillCameraPairs(row);
+      reviewSets(row);
     }
   });
   function fillCameraPairs(row) {
@@ -1686,7 +1745,7 @@
           attempt={...result,kind,date};
           render(true);
         }
-      }}));
+      }}),steps.map(s=>s.id));
       return;
     }
     if (form.id==='check-result') {
@@ -1765,6 +1824,21 @@
       const quality=row.elements.quality?.value;
       if(row.elements.quality && !Object.hasOwn(techniqueRatings,quality)) return formError('result-error','Оцени технику для упражнения «'+item.name+'».',row.elements.quality);
       if(item.group==='strength'){
+        if (row.querySelector('.lift-sets')) {
+          reviewSets(row);
+          const inputs=[...row.querySelectorAll('[name=liftCount]:enabled')];
+          const perSet=inputs.map(input=>M.maximumValue(input.value.trim()));
+          if (inputs.length!==sets || perSet.some(n=>!n)) return formError('result-error',
+            'Для «'+item.name+'» укажи от 1 до 200 повторов в каждом подходе.',inputs[perSet.findIndex(n=>!n)] || row.elements.sets);
+          const result={id,sets,reps:Math.min(...perSet),perSet,effort,quality};
+          if (row.elements.confirmLifts?.checked) {
+            const confirmed=liftRows.filter(r=>r.id===id).map(RoundsLifting.summary)
+              .filter(r=>RoundsLifting.valid(id,[r],perSet));
+            if (confirmed.length) result.liftCamera=confirmed;
+          }
+          results.push(result);
+          continue;
+        }
         const parts=row.elements.counts.value.trim().split(/[,;\s]+/).map(Number);
         if(![1,sets].includes(parts.length) || !parts.every(n=>Number.isInteger(n) && n>=1 && n<=200)) return formError('result-error','Для «'+item.name+'» введи одно число от 1 до 200 или столько чисел, сколько указано в первом поле.',row.elements.counts);
         const perSet=parts.length===1?Array(sets).fill(parts[0]):parts;

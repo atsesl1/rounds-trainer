@@ -10,6 +10,7 @@
   }
 
   function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord, from=0, camera} = {}) {
+    if (camera?.enabled() && plan.blocks.some(b=>RoundsLifting.kind(b.id))) plan={...plan,liftBreaks:true};
     const phases = RoundsModel.playerPhases(plan);
     if (!phases.length || document.querySelector('.workout-player[open]')) return camera?.close();
     const items = new Map(RoundsCatalog.items.map(item => [item.id, item]));
@@ -27,6 +28,7 @@
         <div class="player-command" role="status"></div>
         <div class="player-time" role="timer" aria-label="Оставшееся время"></div>
         <div class="player-meter" aria-hidden="true"><div class="player-fill"></div></div>
+        <section class="lift-review" aria-label="Итог подхода" hidden></section>
         <div class="player-stage" role="status" aria-atomic="true">
           <p class="player-lead"></p><h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p>
           <p class="camera-result" hidden></p>
@@ -71,6 +73,7 @@
     let lastCount = '', currentSide = '', lastCue = '';
     const technique = element('technique');
     const cameraResult=dialog.querySelector('.camera-result');
+    const liftReview=dialog.querySelector('.lift-review');
     let cameraIndex=-1;
     let demo = null, demoId = '', demoPending = false;
     const voice = RoundsVoice.create(voiceStatus);
@@ -198,6 +201,15 @@
         block.pairs ? 'Ориентир · '+RoundsModel.pairCount(block.pairs) : leadFoot;
       dose.textContent = upcoming + reps + (hint ? hint+' · ' : '') +
         (task && !task.response ? item.name+' · ' : '') + item.load;
+      if (phase.kind==='transition' && camera?.enabled() && RoundsCamera.angle(item.id)) {
+        dose.textContent+=' · '+RoundsCamera.angle(item.id);
+      }
+      if (phase.between && mode==='running') {
+        phaseText.textContent='До подготовки';
+        lead.textContent='Дальше';
+        exercise.textContent=items.get(after.id).name;
+        dose.textContent='На подготовку ещё '+after.seconds+' с';
+      }
       next.hidden = !working;
       next.querySelector('strong').textContent = !after ? 'Завершение тренировки'
         : after.id !== phase.id ? items.get(after.id).name : label(after);
@@ -246,9 +258,10 @@
     }
 
     function finish() {
-      camera?.end();
+      const last=camera?.end();
       camera?.close();
       cameraResult.hidden=true;
+      if (camera) RoundsCamera.review(liftReview,last?.parts && last,true);
       mode = 'finished';
       screen?.setActive(false);
       demo?.close();
@@ -263,6 +276,7 @@
       exercise.textContent = 'Тренировка завершена';
       dose.textContent = '';
       if (camera?.rows.size) dose.textContent='Разбор по раундам доступен при записи результата.';
+      if (camera?.sets.size) dose.textContent='Проверь счёт камеры при записи результата.';
       sideText.textContent = '';
       timer.textContent = clock(0);
       prev.hidden = forward.hidden = true;
@@ -280,9 +294,12 @@
     function syncCamera(phase,remaining) {
       if (!camera || mode!=='running') return;
       if (cameraIndex!==index) {
-        camera.end();
+        const last=camera.end();
         cameraIndex=index;
         cameraResult.hidden=true;
+        if (liftReview.contains(document.activeElement)) primary.focus({preventScroll:true});
+        RoundsCamera.review(liftReview,phase.kind==='rest' && last?.parts && last,true);
+        dialog.scrollTop=0;
         if (phase.id==='shadow-boxing' && phase.kind==='rest') {
           const row=camera.rows.get(phase.set);
           if (row) {
@@ -290,6 +307,12 @@
             cameraResult.hidden=false;
           }
         }
+      }
+      if (RoundsLifting.kind(phase.id)) {
+        if (phase.kind==='work') camera.watch(phase,phaseTime);
+        if (phase.kind==='rest') camera.rest(camera.sets.get(phase.id+'/'+phase.set),
+          phase.seconds-remaining,remaining,voiceToggle.checked);
+        return;
       }
       if (phase.id!=='shadow-boxing') return;
       if (phase.kind==='work') camera.watch(phase,phaseTime);
@@ -416,7 +439,8 @@
       dialog.close();
       dialog.remove();
       if (theme) theme.content = previousTheme;
-      if (record && onRecord) onRecord(camera && [...camera.rows.values()].sort((a,b)=>a.set-b.set));
+      if (record && onRecord) onRecord(camera && [...camera.rows.values()].sort((a,b)=>a.set-b.set),
+        camera && [...camera.sets.values()].sort((a,b)=>a.set-b.set));
       else onClose?.();
     }
 
@@ -703,12 +727,13 @@
   function measure(kind, steps, options) {
     if (!steps.length || document.querySelector('.workout-player[open]')) return options.camera?.close();
     if (kind==='boxing') return pacedBoxing(options);
-    const {onGesture,onPhase,onRelease,onResult}=options, origin=location.hash;
+    const {onGesture,onPhase,onRelease,onResult,camera}=options, origin=location.hash;
     const items = new Map(RoundsCatalog.items.map(item=>[item.id,item]));
     const rounds = [];
     const {dialog,position,label,time,title,hint,technique}=checkDialog(
       'Проверка силовой выносливости',`
         <div class="check-log" hidden>
+          <section class="lift-review" aria-label="Итог подхода" hidden></section>
           <label>Чистые повторы за ${steps[0].work} с <input name="count" type="number" inputmode="numeric" min="0" step="1"></label>
           <fieldset class="options-list"><legend>Запас повторов</legend>
             <div class="fit-choices">
@@ -722,6 +747,8 @@
         <button type="button" class="text-btn check-cancel">Отменить проверку</button>`);
     const log = dialog.querySelector('.check-log');
     const count = log.querySelector('[name=count]');
+    const review=log.querySelector('.lift-review');
+    let result;
     const stop = dialog.querySelector('.check-stop');
     const cancel = dialog.querySelector('.check-cancel');
     const voice = voiceEnabled ? globalThis.RoundsVoice?.create() : null;
@@ -762,6 +789,10 @@
       demo?.close();
       demo = null;
       if (working) {
+        camera?.pause();
+        if (camera && RoundsLifting.kind(step.id)) {
+          camera.watch({...step,seconds:step.work,test:true},()=>(Date.now()-started)/1000);
+        }
         demo = RoundsTechnique.create(technique,item);
         demo.play(true);
       }
@@ -776,7 +807,9 @@
       const {id,work} = steps[index];
       const seconds = stopped ? Math.max(1,Math.min(work,Math.floor((Date.now()-started)/1000))) : work;
       rounds.push({id,seconds,count:'',effort:''});
-      count.value = '';
+      result=camera?.end(seconds);
+      if (camera) RoundsCamera.review(review,result);
+      count.value=result && !result.parts[0].reason ? result.parts[0].count : '';
       for (const input of log.querySelectorAll(':checked')) input.checked = false;
     }
     function recordRest() {
@@ -808,6 +841,9 @@
       if (left===lastSecond) return;
       lastSecond = left;
       time.textContent = clock(left);
+      if (stage==='rest' && result && !tooHard() && steps[index].rest-left>=9) {
+        camera.rest(result,steps[index].rest-left,left,voiceEnabled);
+      }
       if (left<=5 && (stage!=='rest' || (steps[index+1] && !tooHard()))) {
         voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000);
       }
@@ -820,7 +856,10 @@
         ? restHint() : 'Введи целое число от нуля и выше.';
       if (hint.textContent===message) return;
       hint.textContent = message;
-      if (tooHard() && steps[index+1]) voice?.speak(message,end);
+      if (tooHard() && steps[index+1]) {
+        camera?.pause();
+        voice?.speak(message,end);
+      }
     };
     stop.onclick = ()=>finish('stopped');
     cancel.onclick = ()=>dialog.close();
@@ -832,6 +871,7 @@
       demo?.close();
       lock.close();
       voice?.close();
+      camera?.close();
       const complete = dialog.returnValue==='complete';
       if (rounds.length && dialog.returnValue!=='interrupted') setTimeout(onRelease,500); // Let the signal finish.
       else onRelease();
@@ -840,6 +880,7 @@
     };
     document.addEventListener('visibilitychange',interrupt);
     window.addEventListener('hashchange',interrupt);
+    camera?.attach(dialog);
     dialog.showModal();
     lock.setActive(true);
     onGesture(false);
@@ -848,13 +889,14 @@
     timer=setInterval(tick,100);
   }
 
-  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish,workout}) {
+  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish,workout,camera}) {
     const {testProtocol:rules,liftTestSteps}=RoundsModel;
     const steps=liftTestSteps(ids);
-    if (!steps.length || document.querySelector('.workout-player[open]')) return;
+    if (!steps.length || document.querySelector('.workout-player[open]')) return camera?.close();
     const items=new Map(RoundsCatalog.items.map(item=>[item.id,item]));
     const {dialog,position,label,time,title,hint,technique}=checkDialog('Тест максимумов',`
       <form class="check-log trial-log" hidden novalidate>
+        <section class="lift-review" aria-label="Итог подхода" hidden></section>
         <label><span></span><input name="count" type="text" inputmode="numeric" autocomplete="off" aria-describedby="trial-error" required></label>
         <p id="trial-error" class="form-error" role="alert"></p>
         <div class="player-actions"><button type="submit" class="player-primary">Готово</button></div>
@@ -866,6 +908,8 @@
       </div>`);
     dialog.classList.add('trial-player');
     const log=dialog.querySelector('form'), count=log.elements.count, error=log.querySelector('#trial-error');
+    const review=log.querySelector('.lift-review');
+    let result,edited;
     const actions=dialog.querySelector('.trial-actions'), action=actions.querySelector('button');
     const skip=dialog.querySelector('.trial-skip'), stop=dialog.querySelector('.check-stop');
     const voice=voiceEnabled ? globalThis.RoundsVoice?.create() : null;
@@ -919,6 +963,11 @@
       action.textContent=warming?'Я уже размялся':'Подход закончен';
       stop.textContent=warming&&!workout?'Отменить тест':stopLabel;
       log.hidden=!resting;
+      if (!resting) {
+        result=null;
+        review.replaceChildren();
+        review.hidden=true;
+      }
       error.textContent='';
       count.removeAttribute('aria-invalid');
       demo?.close();
@@ -931,22 +980,33 @@
       }
       if (name!=='ready') onPhase({kind:resting?'rest':'work'});
       if (resting) {
-        count.value='';
-        log.querySelector('button').textContent=workout && !steps[next]?'Сохранить и продолжить':'Готово';
-        log.querySelector('label span').textContent='Чистые повторы'+(step.side?' · '+side(step).toLowerCase():'');
+        result=camera?.end(elapsed);
+        const part=result?.parts[0];
+        edited=false;
+        if (result) RoundsCamera.review(review,result);
+        if (result && !workout) stop.textContent='Выйти без записи';
+        count.value=part && !part.reason?part.count:'';
+        log.querySelector('[type=submit]').textContent=workout && !steps[next]?'Сохранить и продолжить':result?'Подтвердить':'Готово';
+        log.querySelector('label span').textContent=(result?'Сколько учесть?':'Чистые повторы')+(step.side?' · '+side(step).toLowerCase():'');
         hint.textContent='Подход '+clock(elapsed)+'. '+(first?'Справа — '+first.count+'. ':step.side?'Запишем максимум после обеих сторон. ':'')+
           (steps[next]?'Дальше — '+prompt(steps[next]):workout?'Дальше — '+items.get(workout.main.blocks[0].id).name+'.':'Это последний подход.');
-        speak('Отдых. Запиши чистые повторы.'+(steps[next]||workout?' Две минуты.':''));
+        voice?.stop();
+        if (!result || !voiceEnabled || !camera.testRest(result,(end-started)/1000)) {
+          speak('Отдых. Запиши чистые повторы.'+(steps[next]||workout?' Две минуты.':''));
+        }
       } else if (warming) {
         hint.textContent=workout?'После разминки — тест. '+items.get(ids[0]).name+'.':'Без веса. Двигайся в комфортном темпе.';
         speak('Разминка. '+item.name+'.');
       } else {
         const cue=step.side ? item.sideCues[step.side==='right'?'first':'second'] : '';
         const march=step.id.includes('march');
-        hint.textContent=item.load+'. '+(cue?cue+' ':'')+(working?
-          (march?'Один шаг — один повтор. ':'Считай чистые повторы. ')+'Сначала поставь вес, затем нажми кнопку.' :
+        if (working) camera?.watch({...step,set:1,test:true},()=>(Date.now()-started)/1000);
+        const auto=camera?.enabled();
+        const angle=auto && !working && RoundsCamera.angle(step.id);
+        hint.textContent=item.load+'. '+(cue?cue+' ':'')+(angle?angle+' ':'')+(working?
+          (march?'Один шаг — один повтор. ':auto?'':'Считай чистые повторы. ')+'Сначала поставь вес, затем нажми кнопку.' :
           'Если теряешь технику или чувствуешь боль, остановись.');
-        speak((working?'Работа. ':workout?'Тест максимума. ':'Готовься. ')+prompt(step)+(working?' Считай чистые повторы.':''));
+        speak((working?'Работа. ':workout?'Тест максимума. ':'Готовься. ')+prompt(step)+(working&&!auto?' Считай чистые повторы.':''));
       }
       dialog.scrollTop=0;
     }
@@ -985,6 +1045,7 @@
     }
     function between(message) {
       count.blur();
+      camera?.pause();
       log.hidden=skip.hidden=true;
       stop.textContent=stopLabel;
       if (!steps[next] || Date.now()>=deadline) return close(steps[next]?'limit':'');
@@ -1012,16 +1073,21 @@
       }
       const step=steps[index];
       if (step.side==='right') {
-        first={count:reps,elapsed};
+        first={count:reps,elapsed,part:result?.parts[0]};
         return between('Справа — '+reps+'. Максимум сохраним после второй стороны.');
       }
       const row={id:step.id,counts:first?[first.count,reps]:[reps],seconds:first?[first.elapsed,elapsed]:[elapsed]};
+      if (result) {
+        const parts=first?[first.part,result.parts[0]]:result.parts;
+        const observations=[RoundsLifting.summary({set:1,parts})];
+        if (RoundsLifting.valid(step.id,observations,row.counts,true)) row.liftCamera=observations;
+      }
       if (workout) {
         row.warmup=warmup;
         row.finishedAt=started;
       }
-      const result=onSave([...rows,row]);
-      if (result.error) return showError(result.error);
+      const saved=onSave([...rows,row]);
+      if (saved.error) return showError(saved.error);
       rows.push(row);
       first=null;
       if (finish) return close();
@@ -1030,19 +1096,22 @@
         dialog.onclose=null;
         close('continue');
         release();
-        return onFinish(rows.length,'continue');
+        return onFinish(rows.length,'continue',camera);
       }
-      between('Сохранено '+Math.min(...row.counts)+' повт.'+(step.side?' на сторону.':'')+' '+result.forecast);
+      between('Сохранено '+Math.min(...row.counts)+' повт.'+(step.side?' на сторону.':'')+' '+saved.forecast);
     }
     log.onsubmit=e=>{
       e.preventDefault();
       accept();
     };
-    const canFinish=()=>stage==='rest' && !log.hidden && steps[index].side!=='right' && count.value.trim() && !error.textContent;
+    const canFinish=()=>stage==='rest' && !log.hidden && (!result || edited) &&
+      steps[index].side!=='right' && count.value.trim() && !error.textContent;
     count.oninput=()=>{
+      edited=true;
       error.textContent='';
       count.removeAttribute('aria-invalid');
-      stop.textContent=canFinish()?(workout?'Сохранить и выйти':'Записать и закончить'):stopLabel;
+      stop.textContent=canFinish()?(workout?'Сохранить и выйти':'Записать и закончить'):
+        result && !workout?'Выйти без записи':stopLabel;
     };
     action.onclick=()=>{
       if (stage==='warmup') ready();
@@ -1079,6 +1148,8 @@
     }
     function release() {
       clearInterval(timer);
+      if (dialog.returnValue==='continue') camera?.pause();
+      else camera?.close();
       document.removeEventListener('visibilitychange',interrupt);
       window.removeEventListener('hashchange',interrupt);
       demo?.close();
@@ -1096,6 +1167,7 @@
     };
     document.addEventListener('visibilitychange',interrupt);
     window.addEventListener('hashchange',interrupt);
+    camera?.attach(dialog);
     dialog.showModal();
     lock.setActive(true);
     onGesture(false);

@@ -863,6 +863,69 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   .pace-player .check-log .fit-choices { grid-template-columns: 1fr }
   .pace-player .check-log .fit-choices label { flex-direction: row; text-align: start }
 }
+
+/* The count stays quiet during a set. Review controls appear between sets. */
+.lift-live {
+  margin: 6px auto 0; color: var(--gong-time); font: 800 1.65rem/1.1 var(--gong-display);
+  font-variant-numeric: tabular-nums;
+}
+.lift-review { min-width: 0; overflow-wrap: anywhere }
+.lift-review > strong { display: block; font-size: 1.125rem; line-height: 1.2; text-wrap: balance }
+.lift-review > p { margin: 4px auto 0; color: var(--muted); font-size: .9375rem }
+.workout-player .lift-review {
+  --accent: var(--gong-action);
+  --muted: var(--gong-muted);
+  border-bottom: 1px solid var(--gong-divider);
+  padding-block: 14px; margin-bottom: 12px; text-align: center;
+}
+.workout-player .lift-review > strong { font: 800 1.625rem/1.1 var(--gong-display); letter-spacing: -.01em }
+.workout-player .lift-review::selection, .workout-player .lift-review ::selection { background: var(--gong-action); color: var(--gong-bg) }
+.lift-review summary { min-height: 44px; display: grid; align-items: center; color: var(--accent); font-weight: 650 }
+.lift-links { display: flex; flex-wrap: wrap; gap: 0 16px }
+.workout-player .lift-links { justify-content: center }
+.lift-links button, .lift-review summary { text-decoration: underline; text-underline-offset: .2em }
+.lift-replay {
+  display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); align-items: center;
+  gap: 12px; text-align: start; font-size: .9375rem; margin-block: 8px;
+}
+.lift-replay canvas { background: #121214; width: 100%; border-radius: 10px }
+.lift-replay input[type=range] { width: 100%; min-height: 44px; margin: 0; background: transparent; padding: 0; border: 0 }
+.lift-replay p { color: var(--muted) }
+.lift-accept { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 10px }
+.lift-accept label { display: flex; align-items: center; gap: 8px; font-weight: 600 }
+.lift-accept button, .lift-accept input { min-height: 46px; border-radius: 10px; padding: 6px 12px; font-weight: 700 }
+.lift-accept button { background: var(--gong-action); color: var(--gong-bg) }
+.lift-accept input { width: 4.5rem; text-align: center; font-size: 1.125rem; background: var(--paper); color: var(--ink); border: 1px solid var(--gong-muted); caret-color: var(--ink) }
+.log-panel:has(.lift-sets) { container-type: inline-size }
+.lift-sets { margin-bottom: 8px }
+.lift-set { display: grid; grid-template-columns: 1fr 5.5rem; align-items: center; column-gap: 12px; padding-block: 12px; border-top: 1px solid var(--line) }
+.lift-set .field { grid-area: 1 / 2; text-align: center }
+.lift-set .field input { text-align: center }
+.lift-set .lift-review { grid-area: 1 / 1 }
+.result-row:has(.lift-sets) .form-grid { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) }
+.result-row:has(.lift-sets) .form-grid > :last-child { grid-column: auto }
+@container (max-width: 17rem) {
+  .result-row:has(.lift-sets) .form-grid, .lift-set { grid-template-columns: minmax(0,1fr); row-gap: 8px }
+  .lift-set .field, .lift-set .lift-review { grid-area: auto; text-align: start }
+}
+.workout-player:has(.lift-review:not([hidden])) .player-time { font-size: min(26vw,12dvh,7rem); margin-block: 4px }
+.workout-player[data-stage=rest]:has(.lift-review:not([hidden])) .player-command { font-size: min(15vw,8dvh,5rem); padding-top: 4px }
+.workout-player[data-stage=rest]:has(.lift-review:not([hidden])) .player-stage { padding-block: 6px }
+.workout-player:has(.lift-live:not([hidden])) .player-time { font-size: min(25vw,12dvh,7rem); margin-bottom: 6px }
+.trial-player .camera-monitor { order: 2; margin-block: 0 }
+.trial-player .trial-options { order: 3 }
+.trial-player:has(.camera-monitor) .check-prompt { padding-bottom: 6px }
+@media (max-height: 720px) {
+  .workout-player .lift-review { padding-block: 8px; margin-bottom: 6px }
+  .workout-player .lift-review > strong { font-size: 1.375rem }
+  .workout-player:has(.lift-live:not([hidden])) .player-stage { margin-block: 6px }
+  .trial-player:has(.camera-monitor) .player-controls { gap: 4px }
+  .trial-player .check-hint { margin-top: 6px }
+}
+@media (hover:hover) {
+  .lift-links button:hover, .lift-review summary:hover { text-decoration-thickness: .14em }
+  .lift-accept button:hover { text-decoration: underline; text-underline-offset: .2em }
+}
 @media (max-height: 660px) {
   .pace-player .check-screen { padding-block: max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-bottom)) }
   .pace-player .check-prompt { padding-bottom: 6px }
@@ -877,6 +940,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .trial-log .player-actions { margin-top: 14px }
 .trial-options { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap }
 .trial-options button { flex: 1 1 auto; padding: 6px 10px; text-align: center }
+.trial-player:has(.camera-monitor) .trial-options button { padding-inline: 4px }
 .trial-player .check-stop { min-height: 46px; border: 0 }
 .trial-player .check-screen { container-type: inline-size }
 .trial-player .check-prompt h2 { line-height: 1.2; text-wrap: balance }

@@ -176,17 +176,23 @@
       node.start(at);
       return node;
     }
+    play.duration=key=>buffers.get(key).duration;
     return play;
   }
 
   // Only use recorded advice in the quiet part of a rest, after the next
   // assignment and before the countdown. Seeking must also stop queued clips.
-  async function restVoice(context,reportPairs=false) {
+  async function restVoice(context,reportPairs=false,weighted=false) {
     const prompts={guard:'coach:guard',order:'coach:react',pace:'coach:steady'};
     const keys=Object.values(prompts);
     if (reportPairs) {
       for (let i=1;i<=8;i++) keys.push('round:'+i);
       for (let i=1;i<=60;i++) keys.push('pairs:'+i);
+    }
+    if (weighted) {
+      for (let i=1;i<=20;i++) keys.push('reps:'+i);
+      const clips=await preload();
+      keys.push('rest','per-side','time:120',...[...clips.keys()].filter(k=>k.startsWith('lift:')));
     }
     const play=await clipsFor(context,keys);
     let nodes=[];
@@ -201,7 +207,41 @@
         nodes=[round,play('pairs:'+row.pairs,at+round.buffer.duration+.12)];
       }
     }
-    return {advise,stop};
+    function number(n) {
+      const rest=n%100;
+      return [n-rest,rest>20?rest-rest%10:0,rest>20?rest%10:rest].filter(Boolean).map(k=>'lift:'+k);
+    }
+    function lift({parts},seconds,test=false) {
+      if (!weighted || context.state!=='running') return false;
+      const words=test ? ['rest'] : [];
+      if (test && seconds>=120) words.push('time:120');
+      const uncertain=parts.find(p=>p.reason);
+      if (uncertain) words.push(uncertain.reason==='small'?'lift:small':'lift:gap');
+      else {
+        const {count}=parts[0], focus=RoundsLifting.concern(parts);
+        words.push('lift:total');
+        if (parts.length===2 && count!==parts[1].count) {
+          words.push('lift:right',...number(count),'lift:left',...number(parts[1].count));
+        } else {
+          words.push(...(count<=20 ? ['reps:'+count] : number(count)));
+          if (parts.length===2) words.push('per-side');
+        }
+        if (focus) {
+          const n=parts.reduce((sum,p)=>sum+p.issues.length,0);
+          words.push(...number(n),'lift:review','lift:'+focus.key);
+        }
+        if (test) words.push('lift:confirm');
+      }
+      if (words.reduce((time,key)=>time+play.duration(key)+.1,0)>seconds) return false;
+      stop();
+      let at=context.currentTime;
+      for (const key of words) {
+        nodes.push(play(key,at));
+        at+=play.duration(key)+.10;
+      }
+      return true;
+    }
+    return {advise,lift,stop};
   }
 
   // Schedule recorded commands on the same audio clock the test reads for video.

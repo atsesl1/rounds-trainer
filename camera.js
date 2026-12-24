@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const boxing=RoundsBoxing;
+  const lifts=RoundsLifting;
   const tips={
     guard:'Держи свободную руку у лица. После серии верни обе руки в защиту.',
     pace:'Начинай по голосу. Не догоняй пропущенную связку.',
@@ -23,8 +24,160 @@
       (boxing.total(r)?' · прямых ударов '+r.hits+(r.drops?' · руки опустились '+r.drops:''):'');
   }
 
-  function setup(buttonText,run) {
+  function liftLine({id,parts}) {
+    let text;
+    if (parts.length===2) text='Справа '+parts[0].count+' · слева '+parts[1].count;
+    else {
+      const n=parts[0].count;
+      const unit=lifts.kind(id)==='march' ? ['шаг','шага','шагов'] : ['повтор','повтора','повторов'];
+      const i=n%100>=11 && n%100<=14 ? 2 : n%10===1 ? 0 : n%10>=2 && n%10<=4 ? 1 : 2;
+      text=n+' '+unit[i];
+    }
+    if (parts.every(p=>!p.count)) return 'Нет полного повтора';
+    const flagged=parts.reduce((sum,p)=>sum+(p.reason?0:p.issues.length),0);
+    if (parts.some(p=>p.reason)) text='Сверь счёт · '+text;
+    return text+(flagged?' · '+flagged+' на проверку':'');
+  }
+  function liftDetail({parts}) {
+    const reason=parts.find(p=>p.reason)?.reason;
+    if (reason==='small') return 'Подъём пяток трудно различить. Сверь счёт вручную.';
+    if (reason==='limit') return 'Счёт дошёл до 200. Проверь результат вручную.';
+    if (reason==='missing') return 'Камера не увидела движение и возврат. Укажи свой результат.';
+    if (reason==='unfinished') return 'Последнее движение без видимого возврата. Сверь итог.';
+    if (reason) return 'Не все движения видны достаточно чётко. Проверь число вручную.';
+    const focus=lifts.concern(parts);
+    if (!focus) return 'Проверь число перед подтверждением.';
+    return focus.title+(focus.late?' к концу подхода':'')+'. Отмеченные повторы входят в счёт.';
+  }
+  function angle(id) {
+    switch (lifts.kind(id)) {
+      case 'press': return 'Ляг боком к камере. Оставь в кадре плечи, таз и кисти.';
+      case 'heel': return 'Повернись чуть боком. Оставь обе стопы в кадре.';
+      case 'row': return 'Повернись рабочей рукой к камере.';
+      case 'raise': return 'Встань лицом к камере. Обе руки должны помещаться в кадре.';
+      default: return '';
+    }
+  }
+
+  // Replay only the approximate joint paths from a flagged movement.
+  // No image, recording or trace is ever copied to local storage.
+  function replay(host,frames,label) {
+    const view=document.createElement('div');
+    view.className='lift-replay';
+    view.innerHTML='<canvas width="440" height="300" aria-hidden="true"></canvas>'+
+      '<div><strong></strong><p>Схема движения</p><input type="range" min="0" value="0" aria-label="Момент повтора">'+
+      '<button class="text-btn" type="button">Закрыть схему</button></div>';
+    const slider=view.querySelector('input'), close=view.querySelector('button');
+    view.querySelector('strong').textContent=label;
+    slider.max=frames.length-1;
+    const previous=document.activeElement;
+    host.querySelector('.lift-replay')?.remove();
+    host.append(view);
+    const ctx=view.querySelector('canvas').getContext('2d');
+    const points=frames.flatMap(f=>f.p.filter(Boolean)), xs=points.map(p=>p[0]), ys=points.map(p=>p[1]);
+    const minX=Math.min(...xs), maxX=Math.max(...xs), minY=Math.min(...ys), maxY=Math.max(...ys);
+    const scale=Math.min(380/(maxX-minX||1),250/(maxY-minY||1));
+    const x=v=>220+((minX+maxX)/2-v)*scale, y=v=>150+(v-(minY+maxY)/2)*scale;
+    function draw(index) {
+      const {p}=frames[index];
+      slider.value=index;
+      ctx.clearRect(0,0,440,300);
+      ctx.lineWidth=7;
+      ctx.lineCap=ctx.lineJoin='round';
+      for (const path of [[7,8,2,1,7],[5,3,1],[6,4,2],[7,9,11,13,15],[8,10,12,14,16]]) {
+        ctx.strokeStyle=path[0]%2?'#bcf4df':'#ff997f';
+        ctx.beginPath();
+        let last=false;
+        for (const i of path) {
+          if (p[i]) ctx[last?'lineTo':'moveTo'](x(p[i][0]),y(p[i][1]));
+          last=!!p[i];
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle='#faf8f4';
+      p.forEach((v,i)=>{
+        if (!v) return;
+        ctx.beginPath();
+        ctx.arc(x(v[0]),y(v[1]),i===0?13:5,0,2*Math.PI);
+        ctx.fill();
+      });
+    }
+    let animation;
+    const stop=()=>cancelAnimationFrame(animation);
+    close.onclick=()=>{stop();view.remove();previous?.focus({preventScroll:true});};
+    slider.oninput=()=>{stop();draw(+slider.value);};
+    slider.onpointerdown=stop;
+    const start=performance.now();
+    function play(now) {
+      if (!view.isConnected || view.closest('[hidden]') || document.hidden) return;
+      const i=frames.findLastIndex(f=>f.t-frames[0].t<=(now-start)/1000);
+      draw(Math.max(0,i));
+      if (i<frames.length-1) animation=requestAnimationFrame(play);
+    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      draw(frames.findIndex(f=>f.x===Math.max(...frames.map(x=>x.x))));
+    } else play(start);
+    slider.focus({preventScroll:true});
+    view.scrollIntoView({block:'nearest'});
+  }
+
+  function review(host,row,edit=false) {
+    host.replaceChildren();
+    host.hidden=!row;
+    if (!row) return;
+    const {parts}=row;
+    const title=document.createElement('strong'), detail=document.createElement('p');
+    title.textContent=liftLine(row);
+    detail.textContent=liftDetail(row);
+    host.append(title);
+    if (!host.closest('.lift-set') || parts.some(p=>p.reason || p.issues.length)) host.append(detail);
+    const links=document.createElement('div');
+    links.className='lift-links';
+    parts.forEach((part,index)=>{
+      if (part.reason) return;
+      for (const [n,issue] of part.issues) {
+        const frames=lifts.clip(part,n);
+        if (!frames) continue;
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='text-btn';
+        const number=(parts.length===1?'':index?'слева ':'справа ')+'№\u00a0'+n;
+        button.textContent='Смотреть '+number;
+        button.setAttribute('aria-label',button.textContent+' · '+lifts.issues[issue][0]+'. Схема движения');
+        button.onclick=()=>replay(host,frames,number+' · '+lifts.issues[issue][0]);
+        links.append(button);
+      }
+    });
+    if (links.childElementCount>3) {
+      const more=document.createElement('details');
+      more.innerHTML='<summary>Посмотреть отмеченные повторы</summary>';
+      more.append(links);
+      host.append(more);
+    } else if (links.childElementCount) host.append(links);
+    if (!edit) return;
+    const form=document.createElement('form');
+    form.className='lift-accept';
+    form.innerHTML='<label><span></span><input type="number" min="1" max="200" inputmode="numeric" required></label>'+
+      '<button type="submit">Подтвердить</button>';
+    form.querySelector('span').textContent=parts.length===2?'На сторону':'Учесть';
+    const input=form.querySelector('input'),submit=form.querySelector('button');
+    input.value=row.accepted ?? (parts.some(p=>p.reason)?'':lifts.score(parts));
+    input.oninput=()=>{submit.textContent='Подтвердить';};
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if (!form.checkValidity()) return;
+      row.accepted=Number(input.value);
+      input.blur();
+      submit.textContent='Подтверждено';
+    };
+    host.append(form);
+  }
+
+  function setup(buttonText,run,ids=[]) {
     if (document.querySelector('.workout-player[open]')) return;
+    const weighted=ids.some(id=>lifts.kind(id));
+    const punches=!weighted || ids.includes('shadow-boxing');
+    let fullBody=weighted, framedAt;
     const dialog=document.createElement('dialog');
     dialog.className='workout-player camera-setup';
     dialog.setAttribute('aria-label','Проверка камеры');
@@ -39,6 +192,9 @@
       </div>
     </div>`;
     document.body.append(dialog);
+    const instruction=dialog.querySelector('.camera-instruction');
+    const boxingSetup=instruction.textContent;
+    if (weighted) instruction.textContent='Поставь телефон устойчиво, чуть сбоку. Встань без веса так, чтобы были видны руки и ноги до стоп.';
     const video=dialog.querySelector('video'),view=dialog.querySelector('.camera-view');
     video.muted=true;
     const guides=dialog.querySelector('canvas'), start=dialog.querySelector('[data-go]');
@@ -49,11 +205,13 @@
     let worker, stream, ready=false, playing=false, closed=false, setting=true, pending, animation, timer, watchdog;
     let profile, observe=boxing.calibration(), lastStamp=-100, lastVideo=-1, lastGood=0, retryAt=0;
     let message='', monitor, source, recorder, clock, active=false, feedback, ownsAudio, context;
-    let spoke=false;
-    const rows=new Map();
+    let spoke=false,live;
+    const rows=new Map(),sets=new Map();
     const track=()=>stream?.getVideoTracks()[0];
     const instructions={
       frame:['Войди в кадр','Отойди на шаг, проверь освещение и подними руки к лицу.'],
+      body:['Встань в полный рост','Оставь в кадре немного места над головой и под стопами.'],
+      still:['Замри на секунду','Проверяем, видны ли руки и ноги.'],
       multiple:['В кадре несколько человек','Для проверки в кадре должен быть один человек.'],
       stance:['Замри в стойке','Задержи обе руки в защите на секунду.'],
       double:['Пробей двойку','Сначала передней рукой, затем задней. Верни руки к лицу.'],
@@ -74,7 +232,7 @@
       mirror.clearRect(0,0,w,h);
       if (!points) return;
       for (const i of [1,2]) {
-        const path=[points[i],points[i+2],points[i+4]];
+        const path=(points.length===17 ? [5,3,1,7,9,11,15] : [1,3,5]).map(n=>points[n+i-1]);
         if (path.some(p=>p[2]<.45)) continue;
         mirror.beginPath();
         for (const [x,y] of path) mirror.lineTo(x*w,y*h);
@@ -101,6 +259,7 @@
       worker?.terminate();
       canvas.width=guides.width=0;
       recorder=pending=profile=null;
+      if (live) live.hidden=true;
       feedback?.stop();
       if (ownsAudio) context?.close().catch(()=>{});
       lock.close();
@@ -114,7 +273,7 @@
         dialog.classList.add('camera-error');
         start.disabled=false;
         start.textContent='Попробовать снова';
-        start.onclick=()=>{ cancel(); setup(buttonText,run); };
+        start.onclick=()=>{ cancel(); setup(buttonText,run,ids); };
         tell('error','Камера недоступна',reason);
       } else {
         monitor.replaceChildren('Камера выключена');
@@ -148,10 +307,11 @@
       const w=Math.round(video.videoWidth*scale),h=Math.round(video.videoHeight*scale);
       if (canvas.width!==w || canvas.height!==h) { canvas.width=w; canvas.height=h; }
       try {
-        pending={t:setting ? stamp/1000 : clock(),recorder,w,h};
+        const lift=setting?fullBody:!!recorder.live;
+        pending={t:setting ? stamp/1000 : clock(),recorder,w,h,lift};
         ctx.drawImage(video,0,0,w,h);
         const frame=ctx.getImageData(0,0,w,h);
-        worker.postMessage({frame,stamp:Math.round(stamp)},[frame.data.buffer]);
+        worker.postMessage({frame,stamp:Math.round(stamp),lift},[frame.data.buffer]);
       } catch { fail('Не удалось прочитать кадр. Перезапусти камеру.'); }
     }
     function receive({data}) {
@@ -167,6 +327,35 @@
       if (!frame || (!setting && (!active || frame.recorder!==recorder))) return;
       watchdogStart();
       const {t,w,h}=frame;
+      if (frame.lift && !setting) {
+        recorder.add(t,data.points,w,h);
+        const {count,side}=recorder.live();
+        const label=(side==='right'?'Справа':side==='left'?'Слева':lifts.kind(source.id)==='march'?'Шаги':'Повторы')+' · '+count;
+        if (live.textContent!==label) live.textContent=label;
+        live.hidden=false;
+        return;
+      }
+      if (setting && fullBody) {
+        draw(data.points,w,h);
+        if (profile) return;
+        if (!lifts.fits(data.points,w,h)) {
+          framedAt=undefined;
+          const key=data.multiple?'multiple':'body';
+          return tell(key,...instructions[key]);
+        }
+        framedAt ??= t;
+        if (t-framedAt<.6) return tell('still',...instructions.still);
+        if (punches) {
+          fullBody=false;
+          instruction.textContent=boxingSetup;
+          return tell('frame',...instructions.frame);
+        }
+        profile={};
+        tell('ok','Всё тело видно','Начинай по сигналу. Число повторов можно уточнить на отдыхе.');
+        start.textContent=buttonText;
+        start.disabled=false;
+        return;
+      }
       const arms=boxing.pose(data.points,w,h);
       if (!setting) return recorder.add(t,arms);
       draw(data.points,w,h);
@@ -190,7 +379,8 @@
     function preview() {
       if (animation || closed) return;
       clearTimeout(timer);
-      tell('frame',...instructions.frame);
+      const key=fullBody?'body':'frame';
+      tell(key,...instructions[key]);
       watchdogStart();
       animation=requestAnimationFrame(sample);
     }
@@ -231,6 +421,7 @@
     }
 
     function attach(player,audio) {
+      if (closed) return;
       monitor=document.createElement('button');
       monitor.type='button';
       monitor.className='text-btn camera-monitor';
@@ -238,30 +429,47 @@
       monitor.append(video,'Выключить камеру');
       monitor.onclick=()=>fail();
       const host=player.querySelector('.player-voice-options') || player.querySelector('.player-controls');
-      host.prepend(monitor);
+      if (weighted && !player.querySelector('.player-voice-options')) {
+        host.querySelector('.trial-options,.check-stop').before(monitor);
+      } else host.prepend(monitor);
+      if (weighted) {
+        live=document.createElement('p');
+        live.className='lift-live';
+        live.setAttribute('aria-live','off');
+        live.hidden=true;
+        (player.querySelector('.player-stage') || player.querySelector('.check-prompt')).append(live);
+      }
+      if (context) return; // A maximum test can hand this camera to the main workout.
       const Context=window.AudioContext || window.webkitAudioContext;
       try {
         context=audio || new Context();
         ownsAudio=!audio;
         context.resume().catch(()=>{});
-        RoundsTrack.restVoice(context,ownsAudio).then(v=>{if (!closed) feedback=v;}).catch(()=>{});
+        RoundsTrack.restVoice(context,ownsAudio,weighted).then(v=>{if (!closed) feedback=v;}).catch(()=>{});
       } catch { /* The same advice remains visible during the break. */ }
     }
 
-    function pause() {
+    function pause(interrupt=true) {
+      if (interrupt && active) recorder?.reset?.();
       clearTimeout(watchdog);
       cancelAnimationFrame(animation);
       active=false;
       if (track()) track().enabled=false;
       if (monitor) video.hidden=true;
+      if (live) live.hidden=true;
       feedback?.stop();
     }
     function watch(phase,readClock) {
       if (closed) return;
       if (source!==phase) {
         source=phase;
-        recorder=boxing.round(profile,phase.coaching,phase.seconds);
-        rows.delete(phase.set);
+        if (lifts.kind(phase.id)) {
+          recorder=lifts.round(phase);
+          sets.delete(phase.id+'/'+phase.set);
+        } else {
+          recorder=boxing.round(profile,phase.coaching,phase.seconds);
+          rows.delete(phase.set);
+        }
         clock=readClock;
         spoke=false;
       }
@@ -274,8 +482,14 @@
       }
     }
     function end(stop) {
-      pause();
+      pause(false);
       if (!recorder) return;
+      if (recorder.live) {
+        const result=recorder.finish(stop);
+        if (!source.test) sets.set(source.id+'/'+source.set,result);
+        source=recorder=null;
+        return result;
+      }
       const row=recorder.finish(source.set,stop);
       const target=source.coaching?.interval ? RoundsModel.paceOpportunities(source.coaching,stop??source.seconds) : undefined;
       source=recorder=null;
@@ -284,7 +498,14 @@
       return row;
     }
     function rest(row,elapsed,left,spoken=true,reportPairs=false) {
-      if (closed || !row || spoke || elapsed<9 || left<8 || !spoken || !feedback) return;
+      if (closed || !row || spoke || !spoken || !feedback) return;
+      if (row.parts) {
+        if (row.accepted!==undefined && row.accepted!==lifts.score(row.parts)) return;
+        if (elapsed<4 || left<7) return;
+        spoke=true;
+        return feedback.lift(row,left-1);
+      }
+      if (elapsed<9 || left<8) return;
       spoke=true;
       feedback.advise(boxing.flag(row),reportPairs ? row : null);
     }
@@ -296,7 +517,8 @@
       dialog.close();
       dialog.remove();
       try {
-        run({attach,watch,pause,end,rest,rows,enabled:()=>!closed,
+        run({attach,watch,pause,end,rest,rows,sets,enabled:()=>!closed,
+          testRest:(result,time)=>!closed && feedback?.lift(result,time,true),
           close(){ dispose(); monitor?.remove(); },
           discard(){ pause(); source=recorder=null; }});
       } catch (error) { dispose(); throw error; }
@@ -316,5 +538,5 @@
     connect();
   }
 
-  globalThis.RoundsCamera={setup,line,detail,tip:r=>tips[boxing.flag(r)]};
+  globalThis.RoundsCamera={setup,line,detail,tip:r=>tips[boxing.flag(r)],liftLine,liftDetail,review,angle};
 })();

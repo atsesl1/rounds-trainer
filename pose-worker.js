@@ -18,11 +18,13 @@ async function load() {
     baseOptions:{modelAssetPath:new URL('pose.task',root).href,delegate:'CPU'},
     canvas:new OffscreenCanvas(2,2), runningMode:'VIDEO', numPoses:2
   });
-  self.onmessage = ({data:{frame,stamp}}) => {
+  const upper=[0,11,12,13,14,15,16,23,24];
+  const full=[...upper,25,26,27,28,29,30,31,32];
+  self.onmessage = ({data:{frame,stamp,lift}}) => {
     try {
       const result = task.detectForVideo(frame,stamp);
       const points = result.landmarks.length===1 ? result.landmarks[0] : null;
-      self.postMessage({points:points && [0,11,12,13,14,15,16,23,24].map(i=>{
+      self.postMessage({points:points && (lift?full:upper).map(i=>{
         const {x,y,visibility}=points[i];
         return [x,y,visibility];
       }), multiple:result.landmarks.length>1});

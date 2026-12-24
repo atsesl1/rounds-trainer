@@ -78,10 +78,34 @@
       (goal<Math.round(count*0.4)?' с учётом предела упражнения':'')+' — '+goal+(item.side?' на каждую сторону.':'.');
   }
 
+  // Camera notes can hold progression for this movement only. Look at
+  // consecutive comparable attempts, never at an unconfirmed suggestion.
+  function liftFocus(history,id) {
+    const lifting=globalThis.RoundsLifting;
+    if (!lifting?.kind(id)) return;
+    const pair=history.filter(h=>h.plan?.blocks.some(b=>b.id===id)).slice(-2);
+    if (pair.length!==2) return;
+    let first;
+    for (const h of pair) {
+      const b=h.plan.blocks.find(b=>b.id===id), r=h.results.find(r=>r.id===id);
+      if (h.plan.reduced || !r?.liftCamera || !completed(h,b) || !lifting.valid(id,r.liftCamera,r.perSet)) return;
+      const focus=lifting.concern(r.liftCamera.flatMap(s=>s.parts));
+      if (!focus) return;
+      if (!first) first={b,key:focus.key,format:comparisonKey(h,b,r)};
+      else if (first.format===comparisonKey(h,b,r) && first.key===focus.key &&
+          sameLift(first.b,b.liftMax) && first.b.testDate===b.testDate) {
+        return 'Два занятия подряд в подтверждённом разборе — '+focus.title.toLowerCase()+
+          (focus.late?' к концу подхода':'')+'. Пока без прибавки. '+focus.tip;
+      }
+    }
+  }
+
   function strengthDose(item, history, lift) {
     // An earlier streak must not unlock extra reps or a heavier variant after a reset.
     const reset = history.findLast(h=>h.fit==='lighter')?.date;
     const min=lift ? 1 : item.min;
+    const focus=liftFocus(history,item.id);
+    const review=focus && history.findLast(h=>h.plan?.blocks.some(b=>b.id===item.id));
     let reps = lift ? liftGoal(item,lift.count) : item.min;
     let sets = item.sets;
     let easy = 0;
@@ -129,6 +153,10 @@
           sets--;
           reason = 'На минимуме повторений было тяжело. Сегодня на один подход меньше.';
         } else reason = 'Это минимальный объём. Можно пропустить упражнение.';
+      } else if (session===review) {
+        easy=0;
+        atLimit=false;
+        reason=focus;
       } else if (item.circuit && (targetSets === 1 || item.sets === 1)) {
         // Change just the lap count. A recovery lap does not earn extra reps.
         easy = 0;
@@ -242,7 +270,7 @@
       if (!path || !ready || schedule.change || schedule.extraLap) return false;
       const target = targets.get(slot.id);
       const last = slotBlock(latest,slot.id);
-      if (!sameTest(last,target)) return false;
+      if (!sameTest(last,target) || liftFocus(pair,last.id)) return false;
       const harder=path[path.indexOf(last.id)+1];
       if (!harder || skipLift(schedule,harder)) return false;
       const personal=calibrated(schedule,last.id);
@@ -304,7 +332,8 @@
       return b.id===slotBlock(latest,slot).id && b.reps>=repLimit(byId.get(b.id)) &&
         (!calibrated(schedule,b.id) || b.id===globalThis.RoundsCatalog.progressions[slot].at(-1));
     });
-    if (!moved && laps<lineStepSeconds.length && ready && ['deadlift','knee-pushup'].some(capped)) {
+    if (!moved && laps<lineStepSeconds.length && ready && !stages(latest).some(b=>liftFocus(pair,b.id)) &&
+        ['deadlift','knee-pushup'].some(capped)) {
       schedule.extraLap=true;
       return laps+1;
     }
@@ -336,6 +365,7 @@
     // A successful recovery day must not replace the working weight or earn a bonus.
     const previous = item.switched ? undefined : repeats.findLast(h=>at(h) && (!h.plan.reduced || !completed(h,at(h))));
     const block = at(previous);
+    const focus=block && liftFocus(repeats,id);
     const max = repLimit(item);
     const extra = check?.version===2 && schedule.level==='build' && check.rounds.some(r=>r.id===id);
     const base = item.min + Number(['deadlift','bell-row','goblet-squat'].includes(id)) + Number(extra);
@@ -379,6 +409,9 @@
         schedule.raisedReps=true;
       }
       reason='Повторный тест подтвердил нагрузку. '+(reps>changed.reps?'Добавили один повтор за подход.':'Сохрани освоенный объём.');
+    } else if (focus && !reduced) {
+      sets=Math.min(sets,block.sets);
+      reason=focus;
     } else if (block && !reduced && circuit && sets===block.sets+1 && block.sets>=2 && spreadReps(block,personal)) {
       reps = spreadReps(block,personal);
       addedSet = true;
@@ -427,7 +460,7 @@
       else if (!block || block.sets===sets) reps = Math.max(1,Math.floor(reps*0.8));
       reason = 'Облегчённое занятие. Сохрани спокойный темп.';
     }
-    return {sets,reps,reason,increase,addedSet,goal};
+    return {sets,reps,reason,increase,addedSet,goal,liftReview:!!focus && reason===focus};
   }
 
   function strengthBlock(item, known, byId, history, schedule) {
@@ -455,6 +488,7 @@
     if (dose.increase) block.increased = true;
     if (dose.increase>1) block.increase = dose.increase;
     if (dose.addedSet) block.addedSet = true;
+    if (dose.liftReview) block.liftReview=true;
     if (item.target?.maxDate) {
       block.maxDate=item.target.maxDate;
       block.maxReps=item.target.maxReps;
@@ -879,6 +913,7 @@
             (row.finishedAt!==undefined && (!Number.isSafeInteger(row.finishedAt) || row.finishedAt<1)) ||
             (row.slot!==undefined && (!Array.isArray(path) || !path.includes(row.id)))) return false;
       }
+      if (row.liftCamera!==undefined && !globalThis.RoundsLifting?.valid(row.id,row.liftCamera,row.counts,true)) return false;
       return Array.isArray(row.counts) && Array.isArray(row.seconds) &&
         row.counts.length===(item.side?2:1) && row.seconds.length===row.counts.length &&
         row.counts.every(n=>Number.isInteger(n) && n>=1 && n<=200) &&
@@ -1359,6 +1394,16 @@
           stats.rated++;
           if (r.quality==='clean') stats.clean++;
         }
+        if (r.liftCamera && globalThis.RoundsLifting?.valid(r.id,r.liftCamera,r.perSet)) {
+          const camera=stats.liftCamera ??= {sets:0,reps:0,flagged:0};
+          camera.sets+=r.liftCamera.length;
+          for (const {parts} of r.liftCamera) {
+            for (const p of parts) {
+              camera.reps+=p.count;
+              camera.flagged+=p.issues.length;
+            }
+          }
+        }
         if (b.id==='shadow-boxing') {
           stats.rounds+=r.sets;
           if (r.work) stats.boxingSeconds+=r.sets*r.work;
@@ -1415,6 +1460,7 @@
     const topic=globalThis.RoundsCatalog.goals[goal];
     const upcoming=nextDay?.daily ? [nextDay,...days] : days;
     const box=upcoming.find(p=>p.kind==='boxing')?.blocks.find(b=>b.id==='shadow-boxing');
+    const liftReview=upcoming.flatMap(p=>p.blocks).find(b=>b.liftReview);
     let advice=topic.tip;
     let reason=topic.detail;
     if (first?.reduced || fatigue) {
@@ -1427,6 +1473,10 @@
       advice=concern.id==='shadow-boxing' ? 'Сначала отработай защиту в спокойном темпе.' : 'Проверь технику перед прибавкой.';
       reason='В упражнении «'+item.name+'» '+(concern.quality==='lost'?'техника ухудшилась.':'были сбои.')+
         ' Повтори движение с контролем и снова оцени технику.';
+    } else if (liftReview) {
+      const item=globalThis.RoundsCatalog.items.find(i=>i.id===liftReview.id);
+      advice='Повтори «'+item.name+'» без прибавки.';
+      reason=liftReview.reason;
     } else if (box?.focus) {
       advice={guard:'Верни руки в защиту после серии.',order:'Отработай порядок прямых ударов.',pace:'Повтори двойки в ровном темпе.'}[box.focus];
       reason=box.reason;
@@ -1738,7 +1788,7 @@
     if (state.extraSet === true && currentKind==='strength' && !lighter &&
         !lastMain?.plan?.reduced && !difficult(lastMain) && !difficult(past.at(-1))) {
       extraSet = blocks.find(b=>b.reps && b.sets===2 && seconds+b.work+b.rest<=limitSeconds &&
-        bases.some(item=>item.id===b.id && item.sets===2));
+        !liftFocus(past,b.id) && bases.some(item=>item.id===b.id && item.sets===2));
       if (extraSet) {
         extraSet.sets++;
         extraSet.seconds += extraSet.work + extraSet.rest;
@@ -1815,6 +1865,17 @@
 
   function playerPhases(plan) {
     const phases = workoutPhases(plan);
+    // A circuit may have no dedicated rest at all. Share the existing change
+    // interval with the review, keeping every work start and the total intact.
+    if (plan.liftBreaks) {
+      for (let i=phases.length-1;i>0;i--) {
+        const change=phases[i],prev=phases[i-1];
+        if (change.kind!=='transition' || change.seconds!==30 || prev.kind!=='work' ||
+            !globalThis.RoundsLifting?.kind(prev.id)) continue;
+        change.seconds=15;
+        phases.splice(i,0,{kind:'rest',id:prev.id,set:prev.set,sets:prev.sets,seconds:15,between:true});
+      }
+    }
     // Older plans can start with a round, with no preceding warm-up or transition.
     const first = phases[0];
     if (first?.kind==='work' && globalThis.RoundsCatalog.items.find(item => item.id === first.id)?.group === 'sport') {
