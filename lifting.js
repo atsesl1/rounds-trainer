@@ -106,7 +106,7 @@
     return duration;
   }
 
-  function counter(id,side) {
+  function counter(id,side,practice) {
     const group=kind(id), phases=RoundsCatalog.strengthSteps[id];
     const duration=phases.at(-1)[0], pause=phases.length===3;
     const issues=[], samples=[], ground=[], clips=new Map();
@@ -130,10 +130,9 @@
       const lowering=t-(movement.find(f=>f.x>.8)?.t ?? t);
       const issue=!sustained ? 'partial' : pause && held(movement)<1.6 ? 'pause' :
         id==='slow-press' && lowering<1.6 ? 'lower' : span<duration*.43 ? 'tempo' : '';
-      if (issue) {
-        issues.push([count,issue]);
-        clips.set(count,movement);
-      }
+      if (issue) issues.push([count,issue]);
+      // In a camera check the user can also inspect a missed technique flag.
+      if (issue || practice) clips.set(count,movement);
     }
     function add(t,frame) {
       if (!Number.isFinite(t) || t<0 || t<=last) return;
@@ -159,7 +158,7 @@
         return;
       }
       if (!movement.length && v<=.25) return;
-      // Keep at most one short, anonymous skeleton trace per flagged rep.
+      // Bound the temporary skeleton trace even if no return is detected.
       if (movement.length>=320 || (movement.length && t-movement[0].t>16)) {
         reset();
         return;
@@ -197,10 +196,10 @@
     return {add,finish,reset,count:()=>count};
   }
 
-  function round({id,set,seconds,side}) {
+  function round({id,set,seconds,side,practice=false}) {
     if (!kinds.has(id)) return;
     const both=!side && RoundsCatalog.items.find(i=>i.id===id).side;
-    const parts=both ? [counter(id,'right'),counter(id,'left')] : [counter(id,side)];
+    const parts=(both ? ['right','left'] : [side]).map(s=>counter(id,s,practice));
     let current=0;
     return {
       add(t,points,w,h) {

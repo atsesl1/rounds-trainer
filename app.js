@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -134,6 +134,7 @@
     } catch { state = null; storageIssue = 'Браузер не открыл сохранённый дневник. Проверь доступ к хранилищу и обнови страницу. Существующие записи сохранены без изменений.'; }
   }
   function save(next) {
+    if (route()==='camera') return false;
     if (storageIssue) { show(storageIssue); return false; }
     try {
       if (localStorage.getItem(dbKey)!==rawState) {
@@ -543,7 +544,7 @@
     const routine = C.routines.find(r=>r.id===state?.routine);
     const groups = [['strength','Силовые упражнения'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
     const hint = monthly ? 'Отметь знакомые движения. Остальные можно подтвердить перед занятием.' : 'Отметь хотя бы одно движение для разминки, одно силовое упражнение и один спортивный раунд.';
-    return '<div class="page-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')
+    return '<div class="page-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')+cameraLink()
       +(monthly?'<a class="text-btn" href="#goal">Цель · '+C.goals[M.goalOf(state)].short+icon('right')+'</a>'+
         '<p class="subtle">Если убрать знакомое движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':!auto && routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+C.items.filter(i=>i.group===group).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(auto?'Включить автоплан':'Сохранить выбор')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. В программе на месяц бокс и гири чередуются каждый день.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
@@ -1052,12 +1053,212 @@
         previewButton(item)+'<div class="plan-technique" hidden></div></div>';
     }).join('');
   }
+  function cameraPage(focus) {
+    const groups=new Map();
+    for (const item of C.items.filter(M.weighted)) {
+      if (!groups.has(item.load)) groups.set(item.load,[]);
+      groups.get(item.load).push('<option value="'+item.id+'">'+esc(item.name)+'</option>');
+    }
+    const options=Array.from(groups,([load,items])=>'<optgroup label="'+esc(load)+'">'+items.join('')+'</optgroup>').join('');
+    main.innerHTML='<section class="probe"><h1>Проверка камеры</h1>'+
+      '<p>Проба не меняет дневник, максимумы и программу.</p>'+
+      '<div class="probe-choice"><label for="probe-id">Упражнение</label><div class="option-row">'+
+        '<div class="probe-pick"><span aria-hidden="true"></span>'+icon('down')+'<select id="probe-id" autocomplete="off">'+options+'</select></div>'+
+        '<div class="plan-technique" hidden></div></div></div>'+
+      '<fieldset class="options-list" hidden><legend>Сторона</legend><div class="fit-choices">'+
+        '<label><input type="radio" name="probe-side" value="right" checked>Правая</label>'+
+        '<label><input type="radio" name="probe-side" value="left">Левая</label></div></fieldset>'+
+      '<div class="probe-guide" aria-live="polite"></div>'+
+      '<label class="field probe-duration">Время пробы<select autocomplete="off">'+
+        '<option value="20">20 секунд</option><option value="30" selected>30 секунд</option><option value="60">1 минута</option></select></label>'+
+      '<label class="choice"><input type="checkbox" id="probe-live" autocomplete="off">Показывать счёт сразу</label>'+
+      '<button class="button" type="button" data-probe-open>'+icon('camera')+'Включить камеру</button>'+
+      '<p class="subtle">Видео не записывается и не отправляется. Первая загрузка займёт около 23 МБ.</p></section>'+
+      '<section class="probe" id="probe-result" hidden></section>';
+    const page=main.querySelector('.probe'), result=main.querySelector('#probe-result');
+    const pick=page.querySelector('select'), sides=page.querySelector('fieldset'), live=page.querySelector('#probe-live');
+    const demo=page.querySelector('.plan-technique');
+    let item,side,angle,march;
+    function select() {
+      closePlanDemo();
+      item=byId.get(pick.value);
+      march=RoundsLifting.kind(item.id)==='march';
+      page.querySelector('.probe-pick span').innerHTML='<strong>'+esc(item.name)+'</strong><span class="dose">'+esc(item.load)+'</span>';
+      page.querySelector('.demo-trigger')?.remove();
+      demo.insertAdjacentHTML('beforebegin',previewButton(item));
+      sides.hidden=!item.side;
+      side=item.side?sides.querySelector(':checked').value:undefined;
+      demo.classList.toggle('is-left-side',side==='left');
+      const cue=side?item.sideCues[side==='right'?'first':'second']+' ':'';
+      angle=cue+(RoundsCamera.angle(item.id) || 'Встань чуть боком к камере.');
+      page.querySelector('.probe-guide').textContent=RoundsLifting.kind(item.id)==='press'?
+        'Сначала встань в полный рост для проверки камеры. Во время обратного отсчёта ляг боком к камере.':
+        angle+' '+(march?'Считай шаги.':'Считай повторы.')+' Потом сверим с камерой.';
+    }
+    function start() {
+      closePlanDemo();
+      RoundsCamera.setup('Начать пробу',row=>{
+        if (!page.isConnected || route()!=='camera') return;
+        page.hidden=true;
+        result.hidden=false;
+        cameraResult(result,item,side,row,march,live.checked);
+        result.querySelector('[data-retry]').onclick=start;
+        result.querySelector('[data-choose]').onclick=()=>{
+          result.hidden=true;
+          result.replaceChildren();
+          page.hidden=false;
+          pick.focus({preventScroll:true});
+          window.scrollTo(0,0);
+        };
+        main.focus({preventScroll:true});
+        window.scrollTo(0,0);
+      },[item.id],{side,angle,exercise:item.name,unit:march?'Шаги':'Повторы',showCount:live.checked,
+        seconds:+page.querySelector('.probe-duration select').value,sound:soundCues});
+    }
+    pick.onchange=sides.onchange=select;
+    page.querySelector('[data-probe-open]').onclick=start;
+    select();
+    if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
+  }
+
+  function cameraResult(host,item,side,row,march,reveal) {
+    const [part]=row.parts;
+    const {count,issues,reason}=part;
+    const flags=new Map(issues);
+    const unit=march?'шагов':'повторов', movement=march?'Шаг':'Повтор';
+    const sideText=side==='right'?' · справа':side==='left'?' · слева':'';
+    host.innerHTML='<h1>Итог пробы</h1><p>'+esc(item.name)+sideText+'</p>'+
+      '<form novalidate autocomplete="off"><div class="probe-compare"><label class="field">Сколько '+unit+' ты насчитал?'+
+      '<input type="text" inputmode="numeric" name="own" maxlength="4" enterkeyhint="done" aria-describedby="probe-error"></label>'+
+      '<button class="button" type="submit">Сравнить</button></div>'+
+      '<p class="form-error" id="probe-error" role="alert"></p>'+
+      '<label class="choice" '+(reason?'hidden':'')+'><input type="checkbox" name="checkForm">Сравнить замечания по технике</label>'+
+      '<div class="probe-marks" hidden><p class="subtle"></p><div></div></div>'+
+      '<button class="text-btn" type="button" data-reveal>Показать без сравнения</button></form>'+
+      '<div class="probe-report" hidden><div class="probe-score" tabindex="-1"></div>'+
+      '<div class="probe-technique"></div></div>'+
+      '<div class="probe-actions"><button type="button" class="button secondary" data-retry>Повторить пробу</button>'+
+      '<button type="button" class="text-btn" data-choose>Выбрать упражнение'+icon('right')+'</button></div>'+
+      '<p class="subtle">Камера выключена. Дневник, максимумы и программа без изменений.</p>';
+    const form=host.querySelector('form'), input=form.elements.own, error=host.querySelector('[role=alert]');
+    const report=host.querySelector('.probe-report'), score=host.querySelector('.probe-score');
+    const skip=form.querySelector('[data-reveal]'), marks=form.querySelector('.probe-marks');
+    const grid=marks.querySelector('div'), enabled=form.elements.checkForm;
+    function ownCount() {
+      const raw=input.value.trim();
+      if (/^\d{1,3}$/.test(raw) && +raw<=200) return +raw;
+    }
+    function numbers() {
+      marks.hidden=!enabled.checked;
+      if (marks.hidden) return;
+      const n=ownCount();
+      marks.querySelector('p').textContent=n===undefined?'Сначала введи свой счёт.':!n?'Для сравнения техники нужен хотя бы один '+movement.toLowerCase()+'.':
+        'Отметь спорные '+(march?'шаги':'повторы')+'. Если замечаний нет, оставь номера пустыми.';
+      while (grid.childElementCount>(n||0)) grid.lastChild.remove();
+      for (let i=grid.childElementCount+1;i<=n;i++) {
+        grid.insertAdjacentHTML('beforeend','<button type="button" aria-pressed="false" aria-label="'+movement+' '+i+'">'+i+'</button>');
+      }
+    }
+    enabled.onchange=numbers;
+    grid.onclick=({target})=>{
+      if (target.matches('button')) target.setAttribute('aria-pressed',String(target.getAttribute('aria-pressed')!=='true'));
+    };
+    function compare(own) {
+      const diff=own===undefined?0:count-own;
+      const title=reason?'Предварительный счёт':own===undefined?'Счёт камеры':diff?'Камера насчитала на '+Math.abs(diff)+(diff>0?' больше':' меньше'):'Счёт совпал';
+      score.innerHTML='<h2>'+title+'</h2><dl>'+(own===undefined?'':'<div><dt>Мой счёт</dt><dd>'+own+'</dd></div>')+
+        '<div><dt>Камера</dt><dd>'+count+'</dd></div></dl>';
+      report.hidden=false;
+      skip.hidden=true;
+      form.hidden=own!==undefined;
+      if (form.hidden) {
+        if (diff && !reason) {
+          score.insertAdjacentHTML('beforeend','<p>Номера могут сместиться. Сверь схемы вручную.</p>');
+        } else if (enabled.checked && !reason) {
+          const mine=Array.from(grid.querySelectorAll('[aria-pressed=true]'),b=>Number(b.textContent));
+          const lines=[
+            ['Ты и камера',mine.filter(n=>flags.has(n))],
+            ['Только ты',mine.filter(n=>!flags.has(n))],
+            ['Только камера',[...flags.keys()].filter(n=>!mine.includes(n))]
+          ].filter(([,ns])=>ns.length).map(([label,ns])=>label+' · № '+ns.join(', '));
+          if (!lines.length) lines.push('У тебя и у камеры нет замечаний.');
+          for (const line of lines) score.insertAdjacentHTML('beforeend','<p>'+line+'</p>');
+        }
+        score.insertAdjacentHTML('beforeend','<button type="button" class="text-btn">Исправить свой счёт</button>');
+        score.querySelector('button').onclick=()=>{
+          form.hidden=false;
+          report.hidden=true;
+          input.focus();
+          input.select();
+        };
+      }
+    }
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const own=ownCount();
+      if (own===undefined) {
+        error.textContent='Введи целое число от 0 до 200.';
+        input.setAttribute('aria-invalid','true');
+        input.focus();
+        return;
+      }
+      compare(own);
+      score.focus();
+    };
+    input.oninput=()=>{error.textContent='';input.removeAttribute('aria-invalid');numbers();};
+    skip.onclick=()=>{enabled.checked=false;input.oninput();compare();score.focus();};
+    if (reveal) compare();
+    cameraTechnique(host.querySelector('.probe-technique'),part,flags,march);
+  }
+
+  function cameraTechnique(technique,part,flags,march) {
+    const {count,issues,reason,seen}=part;
+    const advice={
+      missing:'Камера не увидела полного движения с возвратом. Проверь ракурс и попробуй ещё раз.',
+      gap:'Часть движения не видна или кадров мало. Проверь свет и оставь всё тело в кадре.',
+      unfinished:'Камера не увидела последний возврат. Задержись в исходном положении перед остановкой.',
+      small:'Подъём пяток трудно различить. Поставь телефон ближе, оставив обе стопы в кадре.',
+      limit:'Камера дошла до предела в 200. Попробуй более короткий подход.'
+    };
+    technique.innerHTML='<h2>'+(reason?'Счёт ненадёжен':issues.length?'На проверку · '+issues.length:'Без замечаний камеры')+'</h2>'+
+      '<p class="subtle">Движение видно '+seen+'% времени.</p>';
+    if (reason) {
+      technique.insertAdjacentHTML('beforeend','<p>'+advice[reason]+' Оценки техники нет.</p>');
+      return;
+    }
+    if (issues.length) {
+      technique.insertAdjacentHTML('beforeend','<p>'+(march?'Отмеченные шаги':'Отмеченные повторы')+' входят в счёт.</p>');
+      for (const key of new Set(flags.values())) {
+        const [title,tip]=RoundsLifting.issues[key];
+        const numbers=issues.filter(pair=>pair[1]===key).map(([n])=>n).join(', ');
+        technique.insertAdjacentHTML('beforeend','<p><strong>'+esc(title)+' · № '+numbers+'</strong><br>'+esc(tip)+'</p>');
+      }
+    }
+    technique.insertAdjacentHTML('beforeend','<div class="probe-clips"><p>Нажми на номер, чтобы увидеть движение</p><div></div></div>'+
+      '<p class="subtle">Камера оценивает видимую амплитуду и темп. Вес и безопасность движения по схеме определить нельзя.</p>');
+    const clips=technique.querySelector('.probe-clips div');
+    for (let n=1;n<=count;n++) {
+      const key=flags.get(n);
+      const label='№ '+n+' · '+(key?RoundsLifting.issues[key][0]:'Без замечаний');
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=n;
+      button.classList.toggle('flagged',!!key);
+      button.setAttribute('aria-label',(march?'Шаг ':'Повтор ')+label+'. Показать схему');
+      button.onclick=()=>RoundsCamera.replay(technique,RoundsLifting.clip(part,n),label);
+      clips.append(button);
+    }
+  }
+
+  function cameraLink(weighted=true) {
+    return '<a class="text-btn check-link" href="#camera">Проверить камеру '+(weighted?'без записи':'для силовых')+icon('right')+'</a>';
+  }
   function cameraOption(weighted=false,box=true) {
     const what=weighted ? 'Счёт повторов, амплитуда, паузы и темп.'+(box?' В боксе — удары и защита.':'') : 'Порядок ударов, защита и темп.';
     const setup=weighted ? 'Встань в полный рост.'+(box?' Затем пробей двойку.':'')+' Счёт примерный. Вес и безопасность движения камера не определяет.' : 'Перед стартом пробей двойку.';
     return '<div class="camera-option"><button type="button" class="camera-toggle" role="switch" aria-checked="false" aria-describedby="camera-info" data-action="camera">'+
       icon('camera')+'<span>'+(weighted?'Считать повторы камерой':'Проверять камерой')+'</span><span class="camera-switch" aria-hidden="true"></span></button>'+
-      '<p class="subtle" id="camera-info">'+what+' Замечания только на отдыхе.</p>'+
+      '<p class="subtle" id="camera-info">'+what+' Замечания только на отдыхе.</p>'+cameraLink(weighted)+
       '<p class="subtle" id="camera-privacy" hidden>'+setup+' Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
   }
   function launch(label,run,ids,workout) {
@@ -1470,14 +1671,14 @@
   }
   function nav() {
     document.body.dataset.view = view;
-    const html = Object.entries(views).filter(([v])=>!['settings','check','max','max-test','max-results'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
+    const html = Object.entries(views).filter(([v])=>['today','routines','history'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
     for (const n of document.querySelectorAll('.primary-nav,.mobile-nav')) n.innerHTML=html;
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
     const settings = document.querySelector('.settings-link');
     settings.innerHTML = icon('settings');
     settings.setAttribute('aria-current',view==='settings'?'page':'false');
     const link = document.querySelector('.program-link');
-    const month = currentMonth(state);
+    const month = view==='today' && currentMonth(state);
     const week = month && activeDay<month.end && month.days.findLast(day=>day.date<=activeDay)?.week;
     link.hidden = view!=='today' || recording;
     link.innerHTML = icon('calendar')+(week?'Неделя '+week+' из 4':month?'Программа':'Комплексы')+icon('right');
@@ -1489,6 +1690,11 @@
     if (recording && (!state || activeDay!==recording.date || state.history.some(h=>h.date===activeDay))) recording=false;
     if (!recording) liftRows=cameraRows=undefined;
     nav();
+    if (view==='camera') {
+      document.title=views.camera[0]+' · Раунды';
+      cameraPage(focus);
+      return;
+    }
     const warning=storageIssue?'<p role="alert" class="status-box">'+esc(storageIssue)+'</p>':'';
     main.innerHTML=warning+(view==='max-test'||view==='max-results'?trialPage():view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
@@ -1880,13 +2086,14 @@
   });
   window.addEventListener('hashchange',()=>{
     recording=false;
+    if (view==='camera' && route()!=='camera') read();
     if (route()!=='check' || location.hash==='#check/boxing') checkKind=attempt=checked=null;
     render(true);
   });
-  window.addEventListener('storage',e=>{ if(e.key===dbKey || e.key===null) {read(); render(); show('Дневник обновлён в другой вкладке.');} });
+  window.addEventListener('storage',e=>{ if(route()!=='camera' && (e.key===dbKey || e.key===null)) {read(); render(); show('Дневник обновлён в другой вкладке.');} });
   let renderDate=localToday();
   function resume() {
-    if (document.hidden || recording || attempt || document.querySelector('.workout-player[open]')) return;
+    if (document.hidden || route()==='camera' || recording || attempt || document.querySelector('.workout-player[open]')) return;
     const now=localToday();
     const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     if ([...main.querySelectorAll('form input[type=checkbox]')].some(input=>input.checked!==input.defaultChecked)) return;
@@ -1898,5 +2105,7 @@
   }
   document.addEventListener('visibilitychange',resume);
   window.addEventListener('pageshow',e=>{ if(e.persisted) resume(); });
-  read();render();
+  // Opening the camera check directly must not create a diary or roll the month.
+  if (route()!=='camera') read();
+  render();
 })();

@@ -434,11 +434,69 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   .camera-switch::after { transition: transform 160ms ease-out }
 }
 .camera-option p + p { margin-top: 6px }
+.camera-option:has(#camera-privacy[hidden]) { padding-bottom: 0 }
+.camera-option .check-link { max-width: 100% }
 .camera-toggle svg { flex: none }
 .camera-confirm { min-height: 46px; padding-block: 8px; line-height: 1.35 }
 .camera-row { display: grid; gap: 3px; padding-block: 10px; font-size: .9375rem; border-top: 1px solid var(--line) }
 .camera-report { margin-block: 12px }
 .camera-review { margin-block: 2px 14px }
+
+/* Пробный подход */
+.probe { max-width: 36rem; margin-inline: auto; display: grid; grid-template-columns: minmax(0,1fr); gap: 16px }
+.probe h1 + p, .probe .button + p { margin-top: -8px }
+.probe-choice { container-type: inline-size }
+.probe-choice > label { font-size: .875rem; font-weight: 600 }
+.probe-choice .option-row { padding-block: 2px 10px; column-gap: 14px }
+@container (max-width:17.5rem) {
+  .probe-choice .option-row { grid-template-columns: minmax(0,1fr); row-gap: 10px }
+  .probe-choice .demo-trigger { justify-self: start }
+}
+.probe-pick { position: relative; display: flex; align-items: center; gap: 8px; justify-content: space-between; color: var(--accent); min-height: 48px; line-height: 1.3 }
+.probe-pick strong { font-size: 1.125rem }
+.probe-pick .dose { margin-top: 4px }
+.probe-pick select { position: absolute; inset: 0; -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; height: 100%; min-height: 48px; overflow: hidden; opacity: 0 }
+.probe-pick:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px }
+.probe-pick:active { color: var(--ink) }
+@media (hover:hover) { .probe-pick:hover strong { text-decoration: underline; text-underline-offset: .2em } }
+.probe .is-left-side video { transform: scaleX(-1) }
+.probe .fit-choices { margin: 0 }
+.probe .options-list legend { font-size: 1rem; margin: 0 }
+.probe-duration { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 1rem }
+.probe-duration select { width: auto; max-width: 100% }
+.probe .choice { border: 0; padding-block: 6px; min-height: 44px }
+.probe form .choice { margin-top: 8px }
+.probe form:has([name=checkForm]:checked) { display: grid }
+.probe form:has([name=checkForm]:checked) .probe-compare { display: contents }
+.probe form:has([name=checkForm]:checked) .button { margin-top: 12px; order: 1 }
+.probe form:has([name=checkForm]:checked) [data-reveal] { display: none }
+:is(.probe-marks,.probe-clips) > div { display: grid; grid-template-columns: repeat(auto-fill,minmax(max(44px,3rem),1fr)); gap: 8px; margin-top: 8px }
+:is(.probe-marks,.probe-clips) button { min-height: 44px; font-weight: 650; border: 1px solid var(--muted); border-radius: 10px }
+.probe-marks button[aria-pressed=true], .probe-clips .flagged { border-color: var(--accent); background: var(--tint); color: var(--accent); text-decoration: underline; text-underline-offset: .15em }
+@media (hover:hover) { :is(.probe-marks,.probe-clips) button:hover { color: var(--accent); border-color: var(--accent) } }
+.probe-compare { display: flex; gap: 12px; align-items: end; flex-wrap: wrap }
+.probe-compare > * { flex: 1 1 8rem }
+.probe-compare input { min-height: 54px; font-size: 1.5rem; font-weight: 700; padding-block: 6px }
+.probe-score { border-block: 1px solid var(--line); padding-block: 16px 4px; margin-bottom: 20px }
+.probe-score dl { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 0 }
+.probe-score dl > div { flex: 1 1 6rem }
+.probe-score dt { color: var(--muted); font-size: .9375rem }
+.probe-score dd { margin: 0; font-size: 2rem; font-weight: 750; line-height: 1.15; padding-bottom: 8px }
+.probe-technique > p { margin-top: 8px }
+.probe-clips { margin-top: 16px }
+.probe-clips p { font-size: .9375rem; font-weight: 600 }
+.probe-actions { display: grid; gap: 4px }
+.probe-actions .button { border-color: var(--muted) }
+.probe form[hidden] ~ .probe-actions .button { color: white; background: var(--accent); border-color: var(--accent) }
+@media (max-height:680px) {
+  .probe { gap: 10px }
+  .probe h1 + p, .probe .button + p { margin-top: -2px }
+  body[data-view=camera] .main-shell { padding-top: 14px }
+}
+@media (max-height:580px) {
+  .probe:has(#probe-id) { gap: 8px }
+}
+@media (max-width:35rem) { .probe .lift-replay { grid-template-columns: 1fr } }
 @container (max-width: 17.5rem) {
   .pace-ladder { grid-template-columns: 1fr }
   .pace-ladder li { grid-template-columns: 1fr 1fr; gap: 0 6px }
@@ -587,6 +645,14 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .camera-error .camera-actions { margin-top: 0 }
 .camera-actions .button { background: var(--gong-action); color: var(--gong-bg) }
 .camera-actions .button:disabled { background: var(--gong-divider); color: var(--gong-muted); opacity: 1 }
+.camera-setup[data-probe] .camera-sheet { gap: 8px }
+.camera-setup[data-probe] .camera-instruction { color: var(--gong-text); font-size: 1.125rem; font-weight: 650 }
+.camera-setup[data-probe] .camera-view { flex: 1 1 auto; height: auto; min-height: 9rem; margin: 0 }
+.camera-setup[data-probe] [role=status] { display: grid; align-items: center; column-gap: 8px }
+.camera-setup[data-probe] [role=status] > :is(h3,p) { grid-column: 1 }
+.probe-count { grid-area: 1 / 2 / 3; text-align: end; font: 800 4rem/1 var(--gong-display) }
+.probe-clock { font: 800 4rem/1 var(--gong-display); letter-spacing: -.025em; color: var(--gong-time); padding-bottom: 6px }
+.camera-setup[data-probe=ready] :is(h3,.probe-clock) { color: var(--gong-text) }
 .camera-monitor { margin-inline: auto; gap: 8px; flex-wrap: wrap }
 .camera-monitor video { width: 32px; height: 32px; object-fit: cover; transform: scaleX(-1); border-radius: 10px }
 .camera-monitor:disabled { opacity: 1; font-weight: 500 }
@@ -604,6 +670,8 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 }
 @media (orientation:landscape) and (max-height:510px) {
   .camera-setup:not(.camera-error) .camera-sheet { max-width: 56rem; width: 100%; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-content: center }
+  .camera-setup[data-probe] .camera-view { grid-row: 1 / 6; height: min(80dvh,20rem) }
+  .probe-clock, .probe-count { font-size: min(12dvh,4rem) }
   .camera-view { grid-area: 1 / 1 / 5 / 2; height: min(80dvh,20rem); align-self: center }
   .camera-sheet > :not(.camera-view) { grid-column: 2 }
 }
@@ -890,6 +958,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 }
 .lift-replay canvas { background: #121214; width: 100%; border-radius: 10px }
 .lift-replay input[type=range] { width: 100%; min-height: 44px; margin: 0; background: transparent; padding: 0; border: 0 }
+.probe .lift-replay input[type=range] { margin-block: 8px }
 .lift-replay p { color: var(--muted) }
 .lift-accept { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 10px }
 .lift-accept label { display: flex; align-items: center; gap: 8px; font-weight: 600 }

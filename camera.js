@@ -59,7 +59,7 @@
     }
   }
 
-  // Replay only the approximate joint paths from a flagged movement.
+  // Replay only the approximate joint paths from one movement.
   // No image, recording or trace is ever copied to local storage.
   function replay(host,frames,label) {
     const view=document.createElement('div');
@@ -173,7 +173,7 @@
     host.append(form);
   }
 
-  function setup(buttonText,run,ids=[]) {
+  function setup(buttonText,run,ids=[],probe) {
     if (document.querySelector('.workout-player[open]')) return;
     const weighted=ids.some(id=>lifts.kind(id));
     const punches=!weighted || ids.includes('shadow-boxing');
@@ -195,6 +195,11 @@
     const instruction=dialog.querySelector('.camera-instruction');
     const boxingSetup=instruction.textContent;
     if (weighted) instruction.textContent='Поставь телефон устойчиво, чуть сбоку. Встань без веса так, чтобы были видны руки и ноги до стоп.';
+    if (probe) {
+      dialog.querySelector('h2').textContent='Пробный подход';
+      instruction.textContent='Встань без веса в полный рост. Оставь место над головой и под стопами.';
+      dialog.querySelector('[data-skip]').hidden=true;
+    }
     const video=dialog.querySelector('video'),view=dialog.querySelector('.camera-view');
     video.muted=true;
     const guides=dialog.querySelector('canvas'), start=dialog.querySelector('[data-go]');
@@ -205,7 +210,7 @@
     let worker, stream, ready=false, playing=false, closed=false, setting=true, pending, animation, timer, watchdog;
     let profile, observe=boxing.calibration(), lastStamp=-100, lastVideo=-1, lastGood=0, retryAt=0;
     let message='', monitor, source, recorder, clock, active=false, feedback, ownsAudio, context;
-    let spoke=false,live;
+    let spoke=false,live,signal;
     const rows=new Map(),sets=new Map();
     const track=()=>stream?.getVideoTracks()[0];
     const instructions={
@@ -248,6 +253,7 @@
       if (closed) return;
       closed=true;
       clearTimeout(timer);
+      signal?.onRelease();
       clearTimeout(watchdog);
       cancelAnimationFrame(animation);
       document.removeEventListener('visibilitychange',hide);
@@ -266,15 +272,18 @@
     }
     function fail(reason) {
       if (closed) return;
+      if (probe) setting=true;
       dispose();
       if (setting) {
+        delete dialog.dataset.probe;
+        dialog.querySelector('.probe-clock')?.remove();
         view.hidden=true;
         dialog.querySelector('.camera-instruction').hidden=true;
         dialog.classList.add('camera-error');
         start.disabled=false;
         start.textContent='Попробовать снова';
-        start.onclick=()=>{ cancel(); setup(buttonText,run,ids); };
-        tell('error','Камера недоступна',reason);
+        start.onclick=()=>{ cancel(); setup(buttonText,run,ids,probe); };
+        tell('error','Камера недоступна',reason || 'Проверь доступ к камере и повтори подход.');
       } else {
         monitor.replaceChildren('Камера выключена');
         monitor.disabled=true;
@@ -288,13 +297,13 @@
       dialog.remove();
     }
     function leave() {
-      if (setting) cancel();
+      if (setting || probe) cancel();
       else fail();
     }
     function hide() { if (document.hidden) leave(); }
     function watchdogStart() {
       clearTimeout(watchdog);
-      watchdog=setTimeout(()=>fail('Нет новых кадров. Проверь камеру или продолжи без неё.'),6000);
+      watchdog=setTimeout(()=>fail(probe?'Нет новых кадров. Проверь камеру и повтори подход.':'Нет новых кадров. Проверь камеру или продолжи без неё.'),6000);
     }
     function sample(stamp) {
       if (closed) return;
@@ -316,7 +325,7 @@
     }
     function receive({data}) {
       if (closed) return;
-      if (data.failed) return fail('Не удалось запустить распознавание. При первом запуске нужен интернет. Можно продолжить вручную.');
+      if (data.failed) return fail('Не удалось запустить распознавание. При первом запуске нужен интернет.'+(probe?'':' Можно продолжить вручную.'));
       if (data.ready) {
         ready=true;
         if (playing) preview();
@@ -329,6 +338,14 @@
       const {t,w,h}=frame;
       if (frame.lift && !setting) {
         recorder.add(t,data.points,w,h);
+        if (probe) {
+          draw(data.points,w,h);
+          if (probe.showCount) {
+            const count=String(recorder.live().count);
+            if (live.textContent!==count) live.textContent=count;
+          }
+          return;
+        }
         const {count,side}=recorder.live();
         const label=(side==='right'?'Справа':side==='left'?'Слева':lifts.kind(source.id)==='march'?'Шаги':'Повторы')+' · '+count;
         if (live.textContent!==label) live.textContent=label;
@@ -351,7 +368,13 @@
           return tell('frame',...instructions.frame);
         }
         profile={};
-        tell('ok','Всё тело видно','Начинай по сигналу. Число повторов можно уточнить на отдыхе.');
+        if (probe) {
+          instruction.textContent=probe.exercise;
+          const prepare=lifts.kind(ids[0])==='press'?
+            'После нажатия будет 10 с, чтобы лечь боком к камере. Затем '+probe.seconds+' с на жим.':
+            '10 с на подготовку, затем '+probe.seconds+' с на пробу. '+probe.angle;
+          tell('ok','Всё тело видно',prepare);
+        } else tell('ok','Всё тело видно','Начинай по сигналу. Число повторов можно уточнить на отдыхе.');
         start.textContent=buttonText;
         start.disabled=false;
         return;
@@ -386,7 +409,7 @@
     }
     async function connect() {
       if (!navigator.mediaDevices?.getUserMedia || !globalThis.Worker || !globalThis.OffscreenCanvas) {
-        return fail('Для камеры нужен актуальный Safari и защищённая ссылка. Таймер доступен без камеры.');
+        return fail('Для камеры нужен актуальный Safari и защищённая ссылка.'+(probe?'':' Таймер доступен без камеры.'));
       }
       try {
         timer=setTimeout(()=>fail('Загрузка заняла слишком много времени. Проверь доступ к камере и подключение к интернету.'),60000);
@@ -395,15 +418,15 @@
         stream=media;
         // Start the compact voice download alongside the pose model, before
         // a user who is already warm can complete the first short set.
-        if (weighted && !punches) RoundsTrack.preload(true).catch(()=>{});
+        if (weighted && !punches && !probe) RoundsTrack.preload(true).catch(()=>{});
         // A slow first download must not consume the time spent granting access.
         clearTimeout(timer);
-        timer=setTimeout(()=>fail('Загрузка модели прервалась. Проверь интернет или продолжи вручную.'),180000);
+        timer=setTimeout(()=>fail(probe?'Загрузка модели прервалась. Проверь интернет.':'Загрузка модели прервалась. Проверь интернет или продолжи вручную.'),180000);
         worker=new Worker('./pose-worker.js');
         worker.onmessage=receive;
         worker.onerror=()=>fail('Не загрузилась модель. Открой приложение с интернетом и повтори.');
-        track().onended=()=>fail('Камера отключилась. Перезапусти её или продолжи вручную.');
-        tell('opening','Включаем камеру','Держи экран открытым до конца тренировки.');
+        track().onended=()=>fail(probe?'Камера отключилась. Повтори подход.':'Камера отключилась. Перезапусти её или продолжи вручную.');
+        tell('opening','Включаем камеру',probe?'Держи экран открытым до конца пробы.':'Держи экран открытым до конца тренировки.');
         watchdogStart();
         const opened=()=>{
           if (playing || closed || video.readyState<2) return;
@@ -418,7 +441,7 @@
         await video.play();
         opened();
       } catch (e) {
-        fail(e.name==='NotAllowedError'?'Разреши доступ к камере в настройках сайта Safari или продолжи вручную.':
+        fail(e.name==='NotAllowedError'?'Разреши доступ к камере в настройках сайта Safari'+(probe?'.':' или продолжи вручную.'):
           'Проверь, что камера свободна. Разрешение на микрофон не требуется.');
       }
     }
@@ -489,7 +512,7 @@
       if (!recorder) return;
       if (recorder.live) {
         const result=recorder.finish(stop);
-        if (!source.test) sets.set(source.id+'/'+source.set,result);
+        if (!source.test && !source.practice) sets.set(source.id+'/'+source.set,result);
         source=recorder=null;
         return result;
       }
@@ -512,8 +535,67 @@
       spoke=true;
       feedback.advise(boxing.flag(row),reportPairs ? row : null);
     }
+    // Keep the calibrated preview and the same workout clock/recognizer. The
+    // check owns one side, with no transfer to the workout player or diary.
+    function practice() {
+      const {seconds}=probe;
+      const time=document.createElement('div');
+      time.className='probe-clock';
+      time.setAttribute('role','timer');
+      title.parentElement.after(time);
+      dialog.dataset.probe='ready';
+      signal=probe.sound();
+      signal.onGesture(false);
+      const ready=performance.now()+10000;
+      let began;
+      const elapsed=()=>Math.min(seconds,(performance.now()-began)/1000);
+      function stop() {
+        if (closed) return;
+        const row=end(elapsed());
+        const chime=signal;
+        if (chime.onPhase()) {
+          signal=null;
+          setTimeout(chime.onRelease,500);
+        }
+        cancel();
+        run(row);
+      }
+      function begin() {
+        if (closed || !setting) return;
+        setting=false;
+        clearTimeout(timer);
+        cancelAnimationFrame(animation);
+        dialog.dataset.probe='work';
+        tell('work','Работа',probe.showCount?probe.unit:lifts.kind(ids[0])==='march'?'Считай каждый шаг.':'Считай каждый возврат в исходное положение.');
+        if (probe.showCount) {
+          live=document.createElement('strong');
+          live.className='probe-count';
+          live.textContent='0';
+          title.parentElement.append(live);
+        }
+        start.textContent='Завершить подход';
+        start.onclick=stop;
+        began=performance.now();
+        watch({id:ids[0],set:1,seconds,side:probe.side,practice:true},elapsed);
+        signal.onPhase({kind:'work'});
+        tick();
+      }
+      function tick() {
+        if (closed) return;
+        const left=Math.ceil(setting?(ready-performance.now())/1000:seconds-elapsed());
+        if (left<=0) return setting?begin():stop();
+        const label=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+        if (time.textContent!==label) time.textContent=label;
+        timer=setTimeout(tick,100);
+      }
+      tell('prepare','Приготовься',probe.angle);
+      start.textContent='Начать сейчас';
+      start.onclick=begin;
+      tick();
+    }
     function launch() {
       if (!profile || closed) return;
+      if (probe) return practice();
       setting=false;
       lock.close();
       pause();
@@ -528,9 +610,9 @@
     }
 
     dialog.querySelector('[data-cancel]').onclick=cancel;
-    dialog.querySelector('[data-skip]').onclick=()=>{cancel();run();};
+    if (!probe) dialog.querySelector('[data-skip]').onclick=()=>{cancel();run();};
     dialog.oncancel=e=>{e.preventDefault();cancel();};
-    dialog.onclose=()=>{if (setting) cancel();};
+    dialog.onclose=()=>{if (setting || probe) cancel();};
     start.onclick=launch;
     document.addEventListener('visibilitychange',hide);
     window.addEventListener('pagehide',leave);
@@ -541,5 +623,5 @@
     connect();
   }
 
-  globalThis.RoundsCamera={setup,line,detail,tip:r=>tips[boxing.flag(r)],liftLine,liftDetail,review,angle};
+  globalThis.RoundsCamera={setup,line,detail,tip:r=>tips[boxing.flag(r)],liftLine,liftDetail,review,angle,replay};
 })();
