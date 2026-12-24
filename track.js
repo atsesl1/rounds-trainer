@@ -2,14 +2,29 @@
   'use strict';
 
   const sampleRate = 16000, bytesPerSample = 2;
-  let loading;
+  const loading=new Map();
+  function once(key,read) {
+    if (!loading.has(key)) loading.set(key,read().catch(error=>{loading.delete(key);throw error;}));
+    return loading.get(key);
+  }
+  async function read(file) {
+    const response=await fetch('./'+file);
+    if (!response.ok) throw Error('Не удалось загрузить голос тренировки.');
+    return file.endsWith('.json') ? response.json() : response.blob();
+  }
 
-  async function loadVoice() {
-    const [index, recording] = await Promise.all([fetch('./coach-ru.json'), fetch('./coach-ru.pcm')]);
-    if (!index.ok || !recording.ok) throw Error('Не удалось загрузить голос тренировки.');
-    const [{sampleRate: rate, clips}, pcm] = await Promise.all([index.json(), recording.blob()]);
+  async function loadVoice(brief) {
+    const index=await once('index',()=>read('coach-ru.json'));
+    // The local source tree has a single PCM. Published builds can load
+    // just the strength feedback and reuse it in the full timer later.
+    if (brief && !index.lifts) return preload();
+    const [pcm,extra]=await Promise.all([
+      read(brief?'coach-lift.pcm':'coach-ru.pcm'),
+      !brief && index.lifts ? preload(true) : null
+    ]);
+    const rate=index.sampleRate, clips=brief?index.lifts:index.clips;
     if (rate !== sampleRate || pcm.size % bytesPerSample !== 0) throw Error('Неподдерживаемый формат голоса.');
-    const voice = new Map();
+    const voice = new Map(extra);
     for (const [key, [start, length]] of Object.entries(clips)) {
       if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length <= 0 ||
           (start + length) * bytesPerSample > pcm.size) throw Error('Повреждена запись подсказки: ' + key);
@@ -18,9 +33,8 @@
     return voice;
   }
 
-  function preload() {
-    if (!loading) loading = loadVoice().catch(error => { loading = null; throw error; });
-    return loading;
+  function preload(brief=false) {
+    return once(brief?'lifts':'full',()=>loadVoice(brief));
   }
 
   function phaseClips(phase, block, item) {
@@ -158,8 +172,8 @@
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
 
-  async function clipsFor(context,keys) {
-    const voice=await preload(), buffers=new Map();
+  async function clipsFor(context,keys,recordings) {
+    const voice=recordings || await preload(), buffers=new Map();
     await Promise.all(keys.map(async key=>{
       const clip=typeof key==='number' ? tone(key) : voice.get(key);
       if (!clip) throw Error('Отсутствует запись подсказки: '+key);
@@ -182,19 +196,19 @@
 
   // Only use recorded advice in the quiet part of a rest, after the next
   // assignment and before the countdown. Seeking must also stop queued clips.
-  async function restVoice(context,reportPairs=false,weighted=false) {
+  async function restVoice(context,reportPairs=false,weighted=false,boxing=true) {
     const prompts={guard:'coach:guard',order:'coach:react',pace:'coach:steady'};
-    const keys=Object.values(prompts);
-    if (reportPairs) {
+    const keys=boxing ? Object.values(prompts) : [];
+    if (boxing && reportPairs) {
       for (let i=1;i<=8;i++) keys.push('round:'+i);
       for (let i=1;i<=60;i++) keys.push('pairs:'+i);
     }
+    const clips=await preload(weighted && !boxing);
     if (weighted) {
       for (let i=1;i<=20;i++) keys.push('reps:'+i);
-      const clips=await preload();
       keys.push('rest','per-side','time:120',...[...clips.keys()].filter(k=>k.startsWith('lift:')));
     }
-    const play=await clipsFor(context,keys);
+    const play=await clipsFor(context,keys,clips);
     let nodes=[];
     function stop() { for (const node of nodes) node.stop(); nodes=[]; }
     function advise(issue,row) {

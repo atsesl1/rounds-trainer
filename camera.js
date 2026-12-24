@@ -393,6 +393,9 @@
         const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:24}},audio:false});
         if (closed) { media.getTracks().forEach(t=>t.stop()); return; }
         stream=media;
+        // Start the compact voice download alongside the pose model, before
+        // a user who is already warm can complete the first short set.
+        if (weighted && !punches) RoundsTrack.preload(true).catch(()=>{});
         // A slow first download must not consume the time spent granting access.
         clearTimeout(timer);
         timer=setTimeout(()=>fail('Загрузка модели прервалась. Проверь интернет или продолжи вручную.'),180000);
@@ -445,7 +448,7 @@
         context=audio || new Context();
         ownsAudio=!audio;
         context.resume().catch(()=>{});
-        RoundsTrack.restVoice(context,ownsAudio,weighted).then(v=>{if (!closed) feedback=v;}).catch(()=>{});
+        RoundsTrack.restVoice(context,ownsAudio,weighted,punches).then(v=>{if (!closed) feedback=v;}).catch(()=>{});
       } catch { /* The same advice remains visible during the break. */ }
     }
 
