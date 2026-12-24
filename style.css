@@ -445,6 +445,30 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 /* Пробный подход */
 .probe { max-width: 36rem; margin-inline: auto; display: grid; grid-template-columns: minmax(0,1fr); gap: 16px }
 .probe h1 + p, .probe .button + p { margin-top: -8px }
+.probe-nav, .sport-choice { display: flex; gap: 6px 20px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line) }
+.sport-choice { margin-block: -10px 16px }
+.sport-choice span { margin-inline-start: auto; padding-block: 6px }
+.probe-nav a, .sport-choice button { display: flex; align-items: center; justify-content: center; min-width: 56px; min-height: 46px; padding-inline: 4px; color: var(--muted); font-weight: 650; text-decoration: none; border-bottom: 3px solid transparent }
+.probe-nav a[aria-current], .sport-choice button[aria-pressed=true] { color: var(--accent); border-color: currentColor }
+.probe-guide strong { display: block; font-size: 1.125rem; margin-bottom: 4px }
+.probe-inputs { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,5rem),1fr)); gap: 10px; margin-top: 12px }
+.probe-inputs input { font-size: 1.25rem }
+.probe:has(.probe-inputs) form > button { width: 100% }
+.probe:has(.probe-inputs) form .button { margin-top: 16px }
+.probe-series > p { margin-top: 8px }
+.probe-series-row { border-top: 1px solid var(--line); padding-block: 16px 12px }
+.probe-series-row:first-of-type { margin-top: 16px }
+.probe-series-row > p { margin-top: 4px }
+.probe-series-row > p:not(.subtle) { font-weight: 600 }
+.probe-series .probe-summary { font-weight: 650; margin-block: 0 16px }
+.probe-series .probe-summary:empty { display: none }
+.probe-verdict { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px }
+.probe-verdict [aria-pressed] { font-size: .9375rem; min-height: 44px; padding-inline: 12px; border: 1px solid var(--muted); border-radius: 10px; font-weight: 600 }
+.probe-verdict [aria-pressed=true] { border-color: var(--accent); background: var(--tint); color: var(--accent); text-decoration: underline; text-underline-offset: .2em }
+.probe-verdict .text-btn { margin-inline-start: auto }
+@media (hover:hover) {
+  .probe-nav a:hover, .sport-choice button:hover, .probe-verdict [aria-pressed]:hover { color: var(--accent); border-color: var(--accent) }
+}
 .probe-choice { container-type: inline-size }
 .probe-choice > label { font-size: .875rem; font-weight: 600 }
 .probe-choice .option-row { padding-block: 2px 10px; column-gap: 14px }
@@ -494,7 +518,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
   body[data-view=camera] .main-shell { padding-top: 14px }
 }
 @media (max-height:580px) {
-  .probe:has(#probe-id) { gap: 8px }
+  .probe:has(.probe-nav) { gap: 8px }
 }
 @media (max-width:35rem) { .probe .lift-replay { grid-template-columns: 1fr } }
 @container (max-width: 17.5rem) {
@@ -653,6 +677,8 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .probe-count { grid-area: 1 / 2 / 3; text-align: end; font: 800 4rem/1 var(--gong-display) }
 .probe-clock { font: 800 4rem/1 var(--gong-display); letter-spacing: -.025em; color: var(--gong-time); padding-bottom: 6px }
 .camera-setup[data-probe=ready] :is(h3,.probe-clock) { color: var(--gong-text) }
+.probe-coach[data-probe=work] h3 { font-size: clamp(1.75rem,8vw,2.5rem); min-height: 2.2em; display: grid; align-items: center }
+.probe-coach[data-probe=work] .probe-clock { font-size: 3rem }
 .camera-monitor { margin-inline: auto; gap: 8px; flex-wrap: wrap }
 .camera-monitor video { width: 32px; height: 32px; object-fit: cover; transform: scaleX(-1); border-radius: 10px }
 .camera-monitor:disabled { opacity: 1; font-weight: 500 }

@@ -88,7 +88,12 @@
   const patterns={jab:'F',stepJab:'F',angle:'F',doubleJab:'FF',two:'FR',reply:'FR',
     escape:'FR',returnL:'FR',returnR:'FR',three:'FRF',four:'FRFR',cover:'B',
     guardSide:'B',parry:'BF',block:'BFR'};
+  const interval=5;
+  const events=['jab','doubleJab','two','cover','parry','block','three','four'].map((key,i)=>({key,at:i*interval}));
+  const probe={events,interval,work:events.length*interval};
+
   function coverage(frames,from,to) {
+    if (to<=from) return {percent:0,gap:0};
     let last=from, gap=0, seen=0;
     for (const f of frames) {
       if (!f.seen) continue;
@@ -100,13 +105,15 @@
     return {percent:Math.min(100,Math.round(100*seen/(to-from))),gap:Math.max(gap,to-last)};
   }
 
-  function judge(frames,event,until,strict) {
-    const expected=patterns[event.key], {at}=event;
+  function windowAt(frames,at,until) {
     const section=frames.filter(f=>f.t>=at && f.t<until);
     const {percent,gap}=coverage(section,at,until);
     const moves=section.filter(f=>f.move && f.move.t>=at);
-    if (percent<82 || gap>.24 || !moves.length) return 'unknown';
-    const actual=moves.map(f=>f.action).join('');
+    return {section,moves,clear:percent>=82 && gap<=.24,actual:moves.map(f=>f.action).join('')};
+  }
+  function judge({section,moves,clear,actual},key,until,strict) {
+    const expected=patterns[key];
+    if (!clear || !moves.length) return 'unknown';
     if (expected.startsWith('B') && !actual.includes('B')) return 'unknown';
     const index=strict?0:actual.indexOf(expected);
     if (index<0 || (strict && actual!==expected)) {
@@ -124,11 +131,63 @@
   function round(profile,task,seconds) {
     const detect=movements(profile.base), frames=[];
     const cues=task?.response==='choice'?[]:task?.events.filter(e=>patterns[e.key]) || [];
-    function add(t,arms) {
+    function add(t,arms,points,w,h) {
       if (t<0 || t>=seconds || (frames.length && t<=frames.at(-1).t)) return;
       const f=detect(t,arms);
       if (f.move) f.action=f.move.key===2?'B':f.move.key===profile.lead?'F':'R';
+      // Only a camera check supplies landmarks for a temporary replay.
+      if (points && f.seen) {
+        f.p=points.map(([x,y])=>[x*w,y*h]);
+        f.x=Math.max(...arms.map(a=>a.d));
+      }
       frames.push(f);
+    }
+    // Keep diagnostic sequences out of finish() and the diary's aggregate rows.
+    function review(stop=seconds) {
+      const observed=frames.filter(f=>f.t<stop);
+      const moves=observed.filter(f=>f.move);
+      const rows=[];
+      function describe(at,until,key,partial=false) {
+        const view=windowAt(observed,at,until);
+        const {actual,clear,section,moves}=view;
+        const last=moves.at(-1);
+        const home=last && section.find(f=>f.t>last.t && f.home);
+        const exposed=moves.some(f=>f.move.exposed);
+        const verdict=partial?'partial':!clear?'gap':!last?'empty':key?judge(view,key,until,true):'free';
+        const end=last && Math.max(last.t+1.1,home?.t || 0);
+        const clip=clear && last ? section.filter(f=>f.p && f.t>=moves[0].move.t-.35 && f.t<=end) : [];
+        rows.push({at:key?at:moves[0].move.t,key,actual,verdict,returned:!!home,exposed,clip});
+      }
+      if (cues.length) {
+        for (const {key,at} of cues) {
+          if (at>=stop) break;
+          const end=at+task.interval;
+          describe(at,Math.min(stop,end),key,stop<end);
+        }
+      } else {
+        // A pause between actions separates free combinations. Never bridge
+        // a tracking gap and report two unrelated punches as a pair.
+        let start,last,seen,cutoff=0;
+        for (const f of observed) {
+          if (!f.seen) continue;
+          const gap=f.t-seen>.24;
+          if (last && (gap || f.t-last.t>=1.6)) {
+            describe(start,Math.min(f.t,last.t+1.1));
+            last=null;
+          }
+          if (gap) cutoff=f.t;
+          seen=f.t;
+          if (f.move) {
+            if (!last) start=Math.max(cutoff,f.move.t-.35);
+            last=f;
+          }
+        }
+        if (last) describe(start,Math.min(stop,last.t+1.1));
+      }
+      const count=action=>moves.filter(f=>f.action===action).length;
+      const {percent,gap}=coverage(observed,0,stop);
+      return {lead:profile.lead,seen:percent,interrupted:gap>.24,
+        front:count('F'),rear:count('R'),blocks:count('B'),rows};
     }
     function finish(set,stop=seconds) {
       const strict=!!task?.interval;
@@ -143,7 +202,7 @@
       for (const e of cues) {
         const to=strict?e.at+task.interval:Math.min(seconds,e.at+5);
         if (to>stop) continue;
-        const verdict=judge(observed,e,to,strict);
+        const verdict=judge(windowAt(observed,e.at,to),e.key,to,strict);
         stats[verdict]++;
         if (verdict!=='unknown') {
           const start=observed.find(f=>f.move && f.move.t>=e.at);
@@ -171,7 +230,7 @@
       }
       return stats;
     }
-    return {add,finish};
+    return {add,finish,review};
   }
 
   const misses=r=>r.late+r.guard+r.order;
@@ -184,5 +243,5 @@
     if (r.unknown) return 'unclear';
     return r.returns || r.ok?'good':'unclear';
   }
-  globalThis.RoundsBoxing={pose,calibration,round,misses,total,flag};
+  globalThis.RoundsBoxing={pose,calibration,round,misses,total,flag,probe};
 })();

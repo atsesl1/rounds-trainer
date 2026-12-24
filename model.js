@@ -639,7 +639,8 @@
   // Starting or upgrading a program never replaces today's saved workout.
   function startMonth(s, asOf = todayKey()) {
     const free = s.history.some(h=>h.date===asOf) ? addDays(asOf,1) : asOf;
-    return {...s, books:'daily', month:s.start>free ? s.start : free};
+    const {dayChoice,...saved}=s;
+    return {...saved, books:'daily', month:s.start>free ? s.start : free};
   }
 
   function openDiary(saved, asOf = todayKey()) {
@@ -655,6 +656,16 @@
     return typeof goal==='string' && Object.hasOwn(globalThis.RoundsCatalog.goals,goal) ? goal : 'general';
   }
 
+  const otherKind=kind=>kind==='boxing'?'strength':'boxing';
+  function chooseKind(state,kind,asOf=todayKey()) {
+    if (!state?.month || !['boxing','strength'].includes(kind) || state.history.some(h=>h.date===asOf) ||
+        liftTests(state,asOf).some(t=>t.date===asOf)) return null;
+    const {dayChoice,...original}=state;
+    const due=monthSchedule(original,asOf).days.find(d=>d.date===asOf);
+    if (!due) return null;
+    return kind===due.kind?original:{...original,dayChoice:{date:asOf,kind}};
+  }
+
   // Only saved lessons advance the sequence. A missed day shifts all later dates.
   function monthSchedule(state, asOf = todayKey(), firstKind) {
     if (!state.month) return null;
@@ -665,7 +676,8 @@
     const logged = history.filter(h=>h.plan?.daily && h.plan.month===state.month);
     const goal=globalThis.RoundsCatalog.goals[goalOf(state)];
     const rotation={boxing:goal.box || boxing.map(b=>b.id),strength:goal.bells || monthBells};
-    const last={};
+    const last={}, count={boxing:0,strength:0};
+    let upcoming=first;
     // Test days have their own results and do not consume a lesson or count as a missed day.
     const testDays = new Set((Array.isArray(state.checks) ? state.checks : [])
       .filter(c=>c?.version && !c.after && validCheck(c) && c.date<=asOf).map(c=>c.date));
@@ -677,9 +689,12 @@
       const due = next;
       const date = logged[i]?.date || (due<asOf ? (testDays.has(asOf)?addDays(asOf,1):asOf) : due);
       next = addDays(date,1);
-      const box = (i%2===0) === (first==='boxing');
-      const index = Math.floor(i/2);
-      const kind=box?'boxing':'strength', series=rotation[kind];
+      // Changing today must not consume the next drill of the other sport.
+      const selected=date===asOf && state.dayChoice?.date===date && state.dayChoice.kind;
+      const requested=logged[i]?.kind || selected;
+      const kind=requested==='boxing' || requested==='strength' ? requested : upcoming;
+      upcoming=otherKind(kind);
+      const index=count[kind]++, series=rotation[kind];
       let id = logged[i]?.plan.routine || series[index%series.length];
       // Changing the focus halfway through a cycle must not repeat yesterday's drill of this kind.
       if (!logged[i] && last[kind]===id) id=series.find(key=>key!==id && key!==series[(index+1)%series.length]);
@@ -1734,7 +1749,7 @@
       if (date<month.end) return bookDay(state,date,past,byId,month,asOf);
       const length = month.days.length;
       const cycle = {...state,month:addDays(month.end,length*Math.floor((ordinal(date)-ordinal(month.end))/length))};
-      return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf,month.days[0].kind),asOf);
+      return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf,otherKind(month.days.at(-1).kind)),asOf);
     }
     const schedule = routine(state, date, asOf, past);
     const {kind: planned, next, done, moved} = schedule;
@@ -1952,5 +1967,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

@@ -61,7 +61,7 @@
 
   // Replay only the approximate joint paths from one movement.
   // No image, recording or trace is ever copied to local storage.
-  function replay(host,frames,label) {
+  function replay(host,frames,label,actions) {
     const view=document.createElement('div');
     view.className='lift-replay';
     view.innerHTML='<canvas width="440" height="300" aria-hidden="true"></canvas>'+
@@ -69,6 +69,8 @@
       '<button class="text-btn" type="button">Закрыть схему</button></div>';
     const slider=view.querySelector('input'), close=view.querySelector('button');
     view.querySelector('strong').textContent=label;
+    const caption=view.querySelector('p'), moves=actions && frames.filter(f=>f.action);
+    if (actions) slider.setAttribute('aria-label','Момент связки');
     slider.max=frames.length-1;
     const previous=document.activeElement;
     host.querySelector('.lift-replay')?.remove();
@@ -81,6 +83,12 @@
     function draw(index) {
       const {p}=frames[index];
       slider.value=index;
+      if (actions) {
+        const n=moves.findLastIndex(f=>f.move.t<=frames[index].t);
+        const text=n<0?'Начало движения':(n+1)+' из '+moves.length+' · '+actions[moves[n].action];
+        if (caption.textContent!==text) caption.textContent=text;
+        slider.setAttribute('aria-valuetext',text);
+      }
       ctx.clearRect(0,0,440,300);
       ctx.lineWidth=7;
       ctx.lineCap=ctx.lineJoin='round';
@@ -104,7 +112,7 @@
     }
     let animation;
     const stop=()=>cancelAnimationFrame(animation);
-    close.onclick=()=>{stop();view.remove();previous?.focus({preventScroll:true});};
+    close.onclick=()=>{stop();view.remove();previous?.focus({preventScroll:!actions});};
     slider.oninput=()=>{stop();draw(+slider.value);};
     slider.onpointerdown=stop;
     const start=performance.now();
@@ -196,8 +204,8 @@
     const boxingSetup=instruction.textContent;
     if (weighted) instruction.textContent='Поставь телефон устойчиво, чуть сбоку. Встань без веса так, чтобы были видны руки и ноги до стоп.';
     if (probe) {
-      dialog.querySelector('h2').textContent='Пробный подход';
-      instruction.textContent='Встань без веса в полный рост. Оставь место над головой и под стопами.';
+      dialog.querySelector('h2').textContent=weighted?'Пробный подход':'Пробный раунд';
+      if (weighted) instruction.textContent='Встань без веса в полный рост. Оставь место над головой и под стопами.';
       dialog.querySelector('[data-skip]').hidden=true;
     }
     const video=dialog.querySelector('video'),view=dialog.querySelector('.camera-view');
@@ -210,7 +218,7 @@
     let worker, stream, ready=false, playing=false, closed=false, setting=true, pending, animation, timer, watchdog;
     let profile, observe=boxing.calibration(), lastStamp=-100, lastVideo=-1, lastGood=0, retryAt=0;
     let message='', monitor, source, recorder, clock, active=false, feedback, ownsAudio, context;
-    let spoke=false,live,signal;
+    let spoke=false,live,signal,stopCues;
     const rows=new Map(),sets=new Map();
     const track=()=>stream?.getVideoTracks()[0];
     const instructions={
@@ -253,6 +261,7 @@
       if (closed) return;
       closed=true;
       clearTimeout(timer);
+      stopCues?.();
       signal?.onRelease();
       clearTimeout(watchdog);
       cancelAnimationFrame(animation);
@@ -283,7 +292,7 @@
         start.disabled=false;
         start.textContent='Попробовать снова';
         start.onclick=()=>{ cancel(); setup(buttonText,run,ids,probe); };
-        tell('error','Камера недоступна',reason || 'Проверь доступ к камере и повтори подход.');
+        tell('error','Камера недоступна',reason || 'Проверь доступ к камере и попробуй снова.');
       } else {
         monitor.replaceChildren('Камера выключена');
         monitor.disabled=true;
@@ -303,7 +312,7 @@
     function hide() { if (document.hidden) leave(); }
     function watchdogStart() {
       clearTimeout(watchdog);
-      watchdog=setTimeout(()=>fail(probe?'Нет новых кадров. Проверь камеру и повтори подход.':'Нет новых кадров. Проверь камеру или продолжи без неё.'),6000);
+      watchdog=setTimeout(()=>fail(probe?'Нет новых кадров. Проверь камеру и повтори пробу.':'Нет новых кадров. Проверь камеру или продолжи без неё.'),6000);
     }
     function sample(stamp) {
       if (closed) return;
@@ -380,7 +389,10 @@
         return;
       }
       const arms=boxing.pose(data.points,w,h);
-      if (!setting) return recorder.add(t,arms);
+      if (!setting) {
+        if (probe) draw(data.points,w,h);
+        return recorder.add(t,arms,probe && data.points,w,h);
+      }
       draw(data.points,w,h);
       if (profile || t<retryAt) return;
       if (arms) lastGood=t;
@@ -395,7 +407,9 @@
         return;
       }
       profile=stage;
-      tell('ok','Двойка видна',(profile.lead?'Правая':'Левая')+' рука впереди. Сохрани этот ракурс. Разбор будет на отдыхе.');
+      if (probe) instruction.textContent='Двойка нужна только для настройки. В счёт она не входит.';
+      tell('ok','Двойка видна',(profile.lead?'Правая':'Левая')+' рука впереди. '+(probe?
+        '10 с на подготовку, затем '+probe.seconds+' с на пробу.':'Сохрани этот ракурс. Разбор будет на отдыхе.'));
       start.textContent=buttonText;
       start.disabled=false;
     }
@@ -419,13 +433,14 @@
         // Start the compact voice download alongside the pose model, before
         // a user who is already warm can complete the first short set.
         if (weighted && !punches && !probe) RoundsTrack.preload(true).catch(()=>{});
+        if (probe?.coaching) RoundsTrack.preload().catch(()=>{});
         // A slow first download must not consume the time spent granting access.
         clearTimeout(timer);
         timer=setTimeout(()=>fail(probe?'Загрузка модели прервалась. Проверь интернет.':'Загрузка модели прервалась. Проверь интернет или продолжи вручную.'),180000);
         worker=new Worker('./pose-worker.js');
         worker.onmessage=receive;
         worker.onerror=()=>fail('Не загрузилась модель. Открой приложение с интернетом и повтори.');
-        track().onended=()=>fail(probe?'Камера отключилась. Повтори подход.':'Камера отключилась. Перезапусти её или продолжи вручную.');
+        track().onended=()=>fail(probe?'Камера отключилась. Повтори пробу.':'Камера отключилась. Перезапусти её или продолжи вручную.');
         tell('opening','Включаем камеру',probe?'Держи экран открытым до конца пробы.':'Держи экран открытым до конца тренировки.');
         watchdogStart();
         const opened=()=>{
@@ -510,6 +525,7 @@
     function end(stop) {
       pause(false);
       if (!recorder) return;
+      if (source.practice && !recorder.live) return recorder.review(stop);
       if (recorder.live) {
         const result=recorder.finish(stop);
         if (!source.test && !source.practice) sets.set(source.id+'/'+source.set,result);
@@ -535,20 +551,45 @@
       spoke=true;
       feedback.advise(boxing.flag(row),reportPairs ? row : null);
     }
-    // Keep the calibrated preview and the same workout clock/recognizer. The
-    // check owns one side, with no transfer to the workout player or diary.
-    function practice() {
-      const {seconds}=probe;
+    // Keep the calibrated preview and workout recognizer inside the check.
+    async function practice() {
+      const {seconds,coaching}=probe;
       const time=document.createElement('div');
       time.className='probe-clock';
       time.setAttribute('role','timer');
       title.parentElement.after(time);
       dialog.dataset.probe='ready';
       signal=probe.sound();
-      signal.onGesture(false);
-      const ready=performance.now()+10000;
-      let began;
-      const elapsed=()=>Math.min(seconds,(performance.now()-began)/1000);
+      let voice,ready,began;
+      const enabled=signal.onGesture(false);
+      if (!weighted) instruction.textContent=coaching?'По командам тренера':'Свободный бой с тенью';
+      if (coaching) {
+        dialog.classList.add('probe-coach');
+        tell('voice','Включаем голос','Проверь громкость на телефоне.');
+        time.hidden=start.disabled=true;
+        start.textContent='Подготовка…';
+        const load=enabled.then(ok=>ok && !closed && RoundsTrack.paceVoice(signal.context,coaching.events.map(e=>e.key)));
+        voice=await Promise.race([load.catch(()=>null),new Promise(resolve=>{timer=setTimeout(resolve,15000);})]);
+        if (closed) return;
+        clearTimeout(timer);
+        start.disabled=false;
+      }
+      const elapsed=()=>Math.min(seconds,Math.max(0,(performance.now()-began)/1000));
+      function silent() {
+        voice=null;
+        time.hidden=true;
+        tell('silent','Голос недоступен','Можно читать команды на экране. Для озвучки проверь подключение и открой пробу заново.');
+        start.textContent='Продолжить без голоса';
+        start.onclick=countdown;
+      }
+      function countdown() {
+        ready=performance.now()+10000;
+        time.hidden=false;
+        tell('prepare','Приготовься',probe.angle);
+        start.textContent='Начать сейчас';
+        start.onclick=begin;
+        tick();
+      }
       function stop() {
         if (closed) return;
         const row=end(elapsed());
@@ -562,36 +603,50 @@
       }
       function begin() {
         if (closed || !setting) return;
-        setting=false;
         clearTimeout(timer);
+        if (voice && signal.context.state!=='running') return silent();
+        setting=false;
         cancelAnimationFrame(animation);
         dialog.dataset.probe='work';
-        tell('work','Работа',probe.showCount?probe.unit:lifts.kind(ids[0])==='march'?'Считай каждый шаг.':'Считай каждый возврат в исходное положение.');
+        if (weighted) tell('work','Работа',probe.showCount?probe.unit:lifts.kind(ids[0])==='march'?'Считай каждый шаг.':'Считай каждый возврат в исходное положение.');
+        else if (!coaching) tell('free','Свои связки','Между сериями выдерживай паузу в 2 секунды.');
         if (probe.showCount) {
           live=document.createElement('strong');
           live.className='probe-count';
           live.textContent='0';
           title.parentElement.append(live);
         }
-        start.textContent='Завершить подход';
+        start.textContent=weighted?'Завершить подход':'Завершить раунд';
         start.onclick=stop;
         began=performance.now();
-        watch({id:ids[0],set:1,seconds,side:probe.side,practice:true},elapsed);
         signal.onPhase({kind:'work'});
+        if (coaching) {
+          began+=250;
+          if (voice) stopCues=voice.round(coaching,signal.context.currentTime+.25);
+        }
+        watch({id:ids[0],set:1,seconds,side:probe.side,practice:true,coaching},elapsed);
         tick();
       }
       function tick() {
         if (closed) return;
         const left=Math.ceil(setting?(ready-performance.now())/1000:seconds-elapsed());
         if (left<=0) return setting?begin():stop();
+        if (coaching && !setting) {
+          if (stopCues && signal.context.state!=='running') {
+            stopCues();
+            stopCues=null;
+            message='';
+          }
+          const i=Math.floor(elapsed()/coaching.interval),cue=coaching.events[i];
+          if (cue) tell(cue.key,RoundsCatalog.coach.cues[cue.key],'Команда '+(i+1)+' из '+coaching.events.length+
+            (stopCues?'':' · Без голоса'));
+        }
         const label=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
         if (time.textContent!==label) time.textContent=label;
         timer=setTimeout(tick,100);
       }
-      tell('prepare','Приготовься',probe.angle);
-      start.textContent='Начать сейчас';
-      start.onclick=begin;
-      tick();
+      if (coaching && !voice) silent();
+      else countdown();
     }
     function launch() {
       if (!profile || closed) return;

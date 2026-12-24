@@ -259,13 +259,13 @@
   }
 
   // Schedule recorded commands on the same audio clock the test reads for video.
-  async function paceVoice(context) {
+  async function paceVoice(context,keys=RoundsModel.paceTest.keys) {
     const play=await clipsFor(context,['pace:rest','pace:last','pace:log','pace:stop','count:1','count:2','count:3','count:4','count:5',
-      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...RoundsModel.paceTest.keys.map(k=>'coach:'+k),523,784,988]);
+      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...keys.map(k=>'coach:'+k),523,784,988]);
     function round(step,at) {
       const end=at+step.work;
-      for (const event of step.events) play('coach:'+event.key,at+event.at);
-      if (!step.set) return; // Listen to the three cues without recording a test.
+      const cues=step.events.map(event=>play('coach:'+event.key,at+event.at));
+      if (!step.set) return ()=>cues.forEach(node=>node.stop());
       for (let i=1;i<=RoundsModel.paceTest.ready;i++) {
         play('count:'+i,at-i);
         play('count:'+i,end-i);
