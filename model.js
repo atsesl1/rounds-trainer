@@ -679,6 +679,18 @@
     target:paceTest.keys.length,events:paceTest.keys.map((key,i)=>({key,at:i*sample.interval}))};
   const pacedCheck=c=>c?.version===paceTest.version && c.kind==='boxing';
 
+  // No images, landmarks, per-frame timestamps or calibration profiles belong
+  // in the diary. A test and a practice round use the same aggregate counters.
+  function validCamera(r,set,target) {
+    if (!r || r.set!==set || !Number.isInteger(set) || set<1 || set>20) return false;
+    const limits={set:20,seen:100,hits:1800,pairs:900,returns:1800,drops:1800,
+      ok:36,order:36,guard:36,late:36,unknown:36,reaction:6000};
+    if (Object.keys(r).length!==Object.keys(limits).length ||
+        !Object.entries(limits).every(([k,max])=>Object.hasOwn(r,k) && Number.isSafeInteger(r[k]) && r[k]>=0 && r[k]<=max)) return false;
+    const total=r.ok+r.order+r.guard+r.late+r.unknown;
+    return r.pairs*2<=r.hits && r.returns+r.drops<=r.hits && (target===undefined ? total<=12 : total===target);
+  }
+
   function paceOpportunities(step,seconds) {
     return Math.max(0,Math.min(step.target,Math.floor((seconds-paceTest.lead)/step.interval)));
   }
@@ -738,9 +750,12 @@
     if (c.rounds.length>steps.length || (!paced && c.quality!=='short' && c.rounds.length!==steps.length)) return false;
     return c.rounds.every((r,i)=>{
       const step = steps[i];
+      if (!paced && r?.camera!==undefined) return false;
       if (paced && r) {
         const total=paceOpportunities(step,r.seconds);
         if (!total || r.count>total) return false;
+        if (r.camera!==undefined && (!validCamera(r.camera,i+1,total) || r.camera.ok!==r.count ||
+            r.camera.seen<85 || r.camera.unknown)) return false;
         const stopped=!pacePassed(step,r);
         if (stopped && i<c.rounds.length-1) return false;
         if (!stopped && i===c.rounds.length-1 && i<steps.length-1 && c.quality!=='short') return false;
@@ -1100,7 +1115,15 @@
       return Math.floor(seed / 4294967296 * n);
     };
     const scene=block.scenes?.[set-1];
-    if (scene) {
+    if (set===1 && block.focus) {
+      const drill={
+        guard:['defend','two','block','two','block'],
+        order:['react','two','four','two','block'],
+        pace:['rhythm','two','two','two','two']
+      }[block.focus];
+      for (const [i,at] of [15,39,65,91].entries()) if (at<=block.work-10) cue(at,drill[i+1]);
+      return {topic:drill[0],title:cues[drill[0]],events};
+    } else if (scene) {
       const moves=scenes[scene];
       const times=level>=4 ? [16,36,55,76,100] : [20,45,70,95];
       let last;
@@ -1160,6 +1183,32 @@
     return coachSignal(phase,seconds)?.text || '';
   }
 
+  function practiceIssue(r,block) {
+    if (!Array.isArray(r?.camera) || !r.camera.length) return;
+    const rows=r.camera.filter(s=>validCamera(s,s?.set) && s.seen>=85 && !s.unknown);
+    if (!rows.length || rows.length*2<r.sets) return;
+    const sum=k=>rows.reduce((n,s)=>n+s[k],0);
+    const cues=sum('ok')+sum('order')+sum('late')+sum('guard');
+    if ((sum('drops')>=2 && sum('drops')*5>=sum('returns')+sum('drops')) ||
+        (sum('guard') && sum('guard')*5>=cues)) return 'guard';
+    if (sum('order') && sum('order')*5>=cues) return 'order';
+    if (sum('late') && sum('late')*5>=cues) return 'pace';
+    // Measure straight pairs only in prescribed rhythm rounds. An athlete's
+    // edited count always takes precedence over the camera's estimate.
+    if (belowPace(block,r) && pairRounds(block).every(set=>rows.some(s=>s.set===set))) return 'pace';
+  }
+
+  const practiceNotes={
+    guard:'При ударе или после серии руки опускались.',
+    order:'Порядок ударов расходился с командой.',
+    pace:'Было трудно удержать заданный темп.'
+  };
+  const practiceTasks={
+    guard:'Чередуй двойку и блок с ответом. После каждой серии верни руки к лицу.',
+    order:'Чередуй двойку и четыре прямых по команде.',
+    pace:'Отработай двойки в ровном ритме.'
+  };
+
   function boxingDose(history, schedule, checks) {
     const {check,level,reduced,soft,moved} = schedule;
     const test = check && timedCheck(check) && level!=='ease' ? check : null;
@@ -1192,7 +1241,11 @@
     let coach = previous?.coach || 1;
     const pair = sessions.slice(-2);
     const below = h=>belowPace(shadow(h),result(h));
-    const ready = pair.length===2 && pair.every(h=>easySession(h) && !below(h) && (shadow(h).coach || 1)===coach &&
+    const issueFor=h=>practiceIssue(result(h),shadow(h));
+    const issue=last && !carried && !last.plan.reduced && issueFor(last);
+    const focus=!reduced && issue && pair.length===2 && pair.every(h=>!h.plan.reduced &&
+      completed(h,shadow(h)) && issueFor(h)===issue) ? issue : null;
+    const ready = pair.length===2 && pair.every(h=>easySession(h) && !below(h) && !issueFor(h) && (shadow(h).coach || 1)===coach &&
       stepOf(shadow(h))===step && shadow(h).sets===boxSteps[step-1].sets && shadow(h).pairs===previous.pairs);
     // A reduced lesson has no pace target. Keep the last working pace across that gap.
     const working = shadow(boxing.findLast(h=>!h.plan.reduced));
@@ -1211,6 +1264,10 @@
       else step = Math.max(1,step-1);
       pairs = test && Math.min(pairs,guide(boxSteps[step-1].work));
       reason = 'В прошлый раз было тяжело или не удалось закончить. Снижаем нагрузку.';
+    } else if (focus) {
+      reason='Камера отметила одну и ту же трудность на двух занятиях подряд. '+practiceNotes[focus]+' Объём прежний. '+practiceTasks[focus];
+    } else if (issue) {
+      reason='По данным камеры стоит повторить нагрузку без прибавки. '+practiceNotes[issue];
     } else if (ready && !moved && !reduced) {
       // Only raise the pace guide when the athlete actually counted both sessions.
       const current = boxSteps[step-1];
@@ -1246,6 +1303,7 @@
       reason = 'Облегчённое занятие. Держи ровный темп без ускорений.';
     }
     const block = {...timedBlock({id,...dose}),reason,coach};
+    if (focus) block.focus=focus;
     if (test) {
       block.testDate = test.date;
       block.testGoal = step;
@@ -1260,7 +1318,7 @@
       const learned=!moved && pair.length===2 && pair.every(h=>shadow(h).response==='guided' &&
         easySession(h) && result(h).quality==='clean' && !below(h)) &&
         step===stepOf(previous) && coach===previous.coach && block.pairs===previous.pairs;
-      block.response=keep || learned ? 'choice' : 'guided';
+      block.response=!focus && (keep || (learned && !issue)) ? 'choice' : 'guided';
     }
     return {block,pace:step>=4 && !reduced,rounds:normal.sets};
   }
@@ -1305,6 +1363,15 @@
           stats.rounds+=r.sets;
           if (r.work) stats.boxingSeconds+=r.sets*r.work;
           stats.scenes+=b.scenes?.slice(0,r.sets).filter(Boolean).length || 0;
+          for (const s of r.camera || []) {
+            if (!validCamera(s,s?.set) || s.seen<85) continue;
+            const camera=stats.camera ??= {rounds:0,ok:0,cues:0,unknown:0,hits:0};
+            camera.rounds++;
+            camera.ok+=s.ok;
+            camera.cues+=s.ok+s.late+s.order+s.guard;
+            camera.unknown+=s.unknown;
+            camera.hits+=s.hits;
+          }
           if (!h.plan.reduced && r.work && r.pairs?.length && r.pairs.length===pairRounds(b,r.sets).length) {
             pairs+=r.pairs.reduce((sum,n)=>sum+n,0);
             seconds+=r.pairs.length*r.work;
@@ -1360,6 +1427,9 @@
       advice=concern.id==='shadow-boxing' ? 'Сначала отработай защиту в спокойном темпе.' : 'Проверь технику перед прибавкой.';
       reason='В упражнении «'+item.name+'» '+(concern.quality==='lost'?'техника ухудшилась.':'были сбои.')+
         ' Повтори движение с контролем и снова оцени технику.';
+    } else if (box?.focus) {
+      advice={guard:'Верни руки в защиту после серии.',order:'Отработай порядок прямых ударов.',pace:'Повтори двойки в ровном темпе.'}[box.focus];
+      reason=box.reason;
     } else if (belowPace(shadow,lastResult)) {
       advice='Удержи ровный темп без ускорения.';
       reason='В бою с тенью хотя бы один раунд оказался ниже ориентира. Запиши пары в каждом ровном раунде.';
@@ -1821,5 +1891,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

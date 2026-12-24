@@ -158,13 +158,9 @@
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
 
-  // Schedule recorded commands on the same audio clock the test reads for video.
-  // Only short clips are decoded, so an early stop can cancel every remaining cue.
-  async function paceVoice(context) {
+  async function clipsFor(context,keys) {
     const voice=await preload(), buffers=new Map();
-    const keys=['pace:rest','pace:last','pace:log','pace:stop','count:1','count:2','count:3','count:4','count:5',
-      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...RoundsModel.paceTest.keys.map(k=>'coach:'+k)];
-    await Promise.all([...keys,523,784,988].map(async key=>{
+    await Promise.all(keys.map(async key=>{
       const clip=typeof key==='number' ? tone(key) : voice.get(key);
       if (!clip) throw Error('Отсутствует запись подсказки: '+key);
       const samples=new Int16Array(await clip.arrayBuffer());
@@ -178,7 +174,40 @@
       node.buffer=buffers.get(key);
       node.connect(context.destination);
       node.start(at);
+      return node;
     }
+    return play;
+  }
+
+  // Only use recorded advice in the quiet part of a rest, after the next
+  // assignment and before the countdown. Seeking must also stop queued clips.
+  async function restVoice(context,reportPairs=false) {
+    const prompts={guard:'coach:guard',order:'coach:react',pace:'coach:steady'};
+    const keys=Object.values(prompts);
+    if (reportPairs) {
+      for (let i=1;i<=8;i++) keys.push('round:'+i);
+      for (let i=1;i<=60;i++) keys.push('pairs:'+i);
+    }
+    const play=await clipsFor(context,keys);
+    let nodes=[];
+    function stop() { for (const node of nodes) node.stop(); nodes=[]; }
+    function advise(issue,row) {
+      stop();
+      if (context.state!=='running') return;
+      const at=context.currentTime;
+      if (Object.hasOwn(prompts,issue)) nodes=[play(prompts[issue],at)];
+      else if (reportPairs && issue==='good' && row?.seen>=90 && row.set<=8 && row.pairs && row.pairs<=60) {
+        const round=play('round:'+row.set,at);
+        nodes=[round,play('pairs:'+row.pairs,at+round.buffer.duration+.12)];
+      }
+    }
+    return {advise,stop};
+  }
+
+  // Schedule recorded commands on the same audio clock the test reads for video.
+  async function paceVoice(context) {
+    const play=await clipsFor(context,['pace:rest','pace:last','pace:log','pace:stop','count:1','count:2','count:3','count:4','count:5',
+      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...RoundsModel.paceTest.keys.map(k=>'coach:'+k),523,784,988]);
     function round(step,at) {
       const end=at+step.work;
       for (const event of step.events) play('coach:'+event.key,at+event.at);
@@ -195,5 +224,5 @@
     return {play,round};
   }
 
-  globalThis.RoundsTrack = {prepare, preload, paceVoice};
+  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice};
 })();

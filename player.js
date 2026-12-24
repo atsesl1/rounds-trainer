@@ -9,9 +9,9 @@
     return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   }
 
-  function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord, from=0} = {}) {
+  function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord, from=0, camera} = {}) {
     const phases = RoundsModel.playerPhases(plan);
-    if (!phases.length || document.querySelector('.workout-player[open]')) return;
+    if (!phases.length || document.querySelector('.workout-player[open]')) return camera?.close();
     const items = new Map(RoundsCatalog.items.map(item => [item.id, item]));
     const blocks = new Map(plan.blocks.map(block => [block.id, block]));
     let total = 0;
@@ -29,6 +29,7 @@
         <div class="player-meter" aria-hidden="true"><div class="player-fill"></div></div>
         <div class="player-stage" role="status" aria-atomic="true">
           <p class="player-lead"></p><h2 class="player-exercise"></h2><p class="player-dose"></p><p class="player-side"></p>
+          <p class="camera-result" hidden></p>
         </div>
       </div>
       <div class="player-technique"></div>
@@ -69,6 +70,8 @@
     let index = 0, mode = 'idle', timeout, pausedAt = from*1000, startedAt, speechOnReturn = false;
     let lastCount = '', currentSide = '', lastCue = '';
     const technique = element('technique');
+    const cameraResult=dialog.querySelector('.camera-result');
+    let cameraIndex=-1;
     let demo = null, demoId = '', demoPending = false;
     const voice = RoundsVoice.create(voiceStatus);
     let media = globalThis.RoundsPlayback?.available ? RoundsPlayback.open(plan, dialog, mediaChanged, () => tick()) : null;
@@ -114,6 +117,7 @@
       else if (mode === 'paused') voice.speak('Тренировка на паузе.');
     }
     voiceToggle.onchange = () => {
+      camera?.pause();
       voiceEnabled = voiceToggle.checked;
       try { localStorage.setItem(voiceKey, voiceEnabled ? 'on' : 'off'); } catch { /* The choice still applies in this tab. */ }
       if (media) {
@@ -226,6 +230,7 @@
       foreground.hidden = mode !== 'error';
       voiceToggle.disabled = primary.disabled || mode === 'error' || (!media && !voice.supported);
       screen?.setActive(mode === 'running');
+      if (mode!=='running') camera?.pause();
       playbackStatus();
     }
 
@@ -241,6 +246,9 @@
     }
 
     function finish() {
+      camera?.end();
+      camera?.close();
+      cameraResult.hidden=true;
       mode = 'finished';
       screen?.setActive(false);
       demo?.close();
@@ -254,6 +262,7 @@
       element('count').textContent = '';
       exercise.textContent = 'Тренировка завершена';
       dose.textContent = '';
+      if (camera?.rows.size) dose.textContent='Разбор по раундам доступен при записи результата.';
       sideText.textContent = '';
       timer.textContent = clock(0);
       prev.hidden = forward.hidden = true;
@@ -266,6 +275,29 @@
       leave.hidden = !onRecord;
       if (!media) onActive?.(false);
       primary.focus();
+    }
+
+    function syncCamera(phase,remaining) {
+      if (!camera || mode!=='running') return;
+      if (cameraIndex!==index) {
+        camera.end();
+        cameraIndex=index;
+        cameraResult.hidden=true;
+        if (phase.id==='shadow-boxing' && phase.kind==='rest') {
+          const row=camera.rows.get(phase.set);
+          if (row) {
+            cameraResult.textContent=RoundsCamera.line(row)+'. '+RoundsCamera.tip(row);
+            cameraResult.hidden=false;
+          }
+        }
+      }
+      if (phase.id!=='shadow-boxing') return;
+      if (phase.kind==='work') camera.watch(phase,phaseTime);
+      if (phase.kind==='rest') {
+        const block=blocks.get(phase.id);
+        camera.rest(camera.rows.get(phase.set),phase.seconds-remaining,remaining,voiceToggle.checked,
+          block.coach===1 && !block.scenes?.[phase.set-1] && !plan.reduced);
+      }
     }
 
     function tick(repeatSpeech = false) {
@@ -290,6 +322,7 @@
       }
       const phase = phases[index], item = items.get(phase.id);
       const remaining = ends[index] - elapsed;
+      syncCamera(phase,remaining/1000);
       const seconds = Math.ceil(remaining / 1000);
       const shown=seconds+(phase.prepare || 0);
       timer.textContent = clock(shown);
@@ -329,6 +362,7 @@
 
     function jump(to) {
       if (!phases[to] || (mode !== 'running' && mode !== 'paused')) return;
+      camera?.discard();
       // Seek the clock that owns the workout so the voice and timer stay together.
       const offset = ends[to - 1] || 0;
       if (media) media.seek(offset / 1000);
@@ -368,6 +402,7 @@
     function close(record) {
       if (mode === 'closed') return;
       mode = 'closed';
+      camera?.close();
       screen?.close();
       clearTimeout(timeout);
       document.removeEventListener('visibilitychange', visibility);
@@ -381,7 +416,7 @@
       dialog.close();
       dialog.remove();
       if (theme) theme.content = previousTheme;
-      if (record && onRecord) onRecord();
+      if (record && onRecord) onRecord(camera && [...camera.rows.values()].sort((a,b)=>a.set-b.set));
       else onClose?.();
     }
 
@@ -422,6 +457,7 @@
     window.addEventListener('pageshow', visibility);
     window.addEventListener('pagehide', leavePage);
     document.body.append(dialog);
+    camera?.attach(dialog);
     stage();
     timer.textContent = clock(phases[0].seconds+(phases[0].prepare || 0)-from);
     dialog.showModal();
@@ -458,12 +494,13 @@
 
   // A fixed pace needs one clock for speech, motion and scoring. Schedule only
   // the current round, never a faster one before the athlete confirms the rest.
-  function pacedBoxing({preview=false,onResult}) {
+  function pacedBoxing({preview=false,onResult,camera}) {
     const M=RoundsModel, {steps,ready,sample}=M.paceTest;
     const item=RoundsCatalog.items.find(i=>i.id===steps[0].id);
     const origin=location.hash, rounds=[];
     const {dialog,position,label,time,title,hint,technique}=checkDialog('Бокс по командам',`
       <div class="check-log" hidden>
+        <p class="camera-result" hidden></p>
         <div class="pace-misses">
           <label for="pace-count">Пропуски <span></span></label>
           <input id="pace-count" aria-describedby="pace-hint" type="number" inputmode="numeric" name="count" min="0" step="1" autocomplete="off" required>
@@ -481,6 +518,7 @@
     dialog.classList.add('pace-player');
     hint.id='pace-hint';
     const log=dialog.querySelector('.check-log'), count=log.querySelector('[name=count]');
+    const cameraResult=log.querySelector('.camera-result');
     const stop=dialog.querySelector('.check-stop'), lock=RoundsPlayback.screenLock(()=>{});
     const restoreSession=RoundsPlayback.playbackSession();
     let audio, voice, timer, timeout, demo, stage, started, end, phase, result;
@@ -500,18 +538,24 @@
       if (next==='ready') {
         label.textContent='Готовься';
         title.textContent=rhythm()+' · '+step.target+' связок';
-        hint.textContent='По голосу выполни связку и вернись в стойку. Считай пропуски.';
+        hint.textContent=camera?.enabled()?'После команды верни руки в защиту. Проверь счёт на отдыхе.':'По голосу выполни связку и вернись в стойку. Считай пропуски.';
       } else if (next==='work') {
         label.textContent=preview?'Пример':'Работа';
         if (!preview) stop.textContent='Завершить досрочно';
-        phase={coaching:step,seconds:step.work};
+        phase={coaching:step,seconds:step.work,set:step.set};
+        camera?.watch(phase,elapsed);
         demo=RoundsTechnique.create(technique,item,elapsed);
       } else {
         demo.close();
         demo=null;
         label.textContent='Отдых';
-        rounds.push({id:step.id,seconds:step.work,count:'',effort:''});
-        count.value='';
+        const stats=camera?.end();
+        const known=stats && !stats.unknown && stats.seen>=85;
+        rounds.push({id:step.id,seconds:step.work,count:'',effort:'',...(stats && {camera:stats})});
+        count.value=known?String(RoundsBoxing.misses(stats)):'';
+        cameraResult.hidden=!stats;
+        if (stats) cameraResult.textContent=known ? RoundsCamera.tip(stats) :
+          'Не всё видно. Введи число пропусков за весь раунд.';
         count.max=step.target;
         log.querySelector('label span').textContent='из '+step.target;
         for (const input of log.querySelectorAll(':checked')) input.checked=false;
@@ -527,7 +571,7 @@
       row.effort=log.querySelector(':checked')?.value || '';
       title.textContent=row.count===''?'Сколько связок пропустил?':'Выполнено '+row.count+' из '+step.target;
       hint.textContent=invalid ? 'Введи целое число от 0 до '+step.target+'.'
-        : row.count==='' || !row.effort ? (next?'Отметь пропуски и усилие до сигнала «Пять».':'Отметь пропуски и усилие.')
+        : row.count==='' || !row.effort ? (next?'Проверь счёт и отметь усилие до сигнала «Пять».':'Проверь счёт и отметь усилие.')
         : !next ? 'После сигнала попробуй спокойно произнести целую фразу.'
         : M.pacePassed(step,row) ? 'Дальше тренер даст команду каждые '+next.interval+' с.'
         : row.effort==='hard' ? 'Было тяжело. Остановимся на этом раунде.'
@@ -535,6 +579,7 @@
     }
     function rest(left) {
       const row=rounds.at(-1), next=steps[step.set], missing=row.count==='' || !row.effort;
+      camera?.rest(row.camera,step.rest-left,left);
       if (next && !reminded && left<=20 && left>ready+5) {
         reminded=true;
         if (missing) voice.play('pace:log',audio.currentTime);
@@ -584,7 +629,10 @@
     function halt() {
       if (!preview && stage==='work') {
         const seconds=Math.min(step.work,Math.floor(elapsed()));
-        if (M.paceOpportunities(step,seconds)) rounds.push({id:step.id,seconds,count:'',effort:''});
+        if (M.paceOpportunities(step,seconds)) {
+          const stats=camera?.end(seconds);
+          rounds.push({id:step.id,seconds,count:stats && !stats.unknown && stats.seen>=85 ? stats.ok : '',effort:'',...(stats && {camera:stats})});
+        }
       }
       dialog.close('stopped');
     }
@@ -596,6 +644,7 @@
     stop.onclick=halt;
     dialog.oncancel=e=>{ e.preventDefault(); halt(); };
     dialog.onclose=()=>{
+      camera?.close();
       clearTimeout(timeout);
       clearInterval(timer);
       document.removeEventListener('visibilitychange',interrupt);
@@ -623,6 +672,7 @@
     lock.setActive(true);
     function failed() {
       if (!dialog.open || timer) return;
+      camera?.close();
       dialog.dataset.stage='error';
       title.textContent='Не удалось включить голос';
       hint.textContent='Проверь подключение и запусти ещё раз. Если голос не загрузится, обнови приложение.';
@@ -631,6 +681,7 @@
     async function start() {
       try {
         audio=new (window.AudioContext || window.webkitAudioContext)();
+        camera?.attach(dialog,audio);
         timeout=setTimeout(failed,15000);
         const [,clips]=await Promise.all([audio.resume(),RoundsTrack.paceVoice(audio)]);
         if (!dialog.open || dialog.dataset.stage==='error') return;
@@ -650,7 +701,7 @@
 
   // Measure each effort separately. Ending a strength set early starts a full rest.
   function measure(kind, steps, options) {
-    if (!steps.length || document.querySelector('.workout-player[open]')) return;
+    if (!steps.length || document.querySelector('.workout-player[open]')) return options.camera?.close();
     if (kind==='boxing') return pacedBoxing(options);
     const {onGesture,onPhase,onRelease,onResult}=options, origin=location.hash;
     const items = new Map(RoundsCatalog.items.map(item=>[item.id,item]));

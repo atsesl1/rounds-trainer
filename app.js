@@ -25,6 +25,7 @@
     history:'<path d="M3 11a9 9 0 1 1 2.4 7m-2.6-12v5h5m5-4v5l3 2"/>',
     settings:'<path d="M3 6h7m5 0h6M3 17h3m5 0h10"/><circle cx="12.5" cy="6" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
     clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+    camera:'<path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
     arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',
     left:'<path d="m15 6-6 6 6 6"/>',
     right:'<path d="m9 6 6 6-6 6"/>',
@@ -46,7 +47,7 @@
   const localToday = () => M.todayKey();
   const validKey = key => typeof key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(key) && M.todayKey(new Date(key+'T12:00:00'))===key;
   let state = null, rawState = null, storageIssue = '', activeDay = localToday(), view = '', historyFilter = '', pendingHistoryDate = '', recording = false;
-  let keepVariantOn = '', skipTestOn = '';
+  let keepVariantOn = '', skipTestOn = '', cameraRows;
   const planFor = (s,date)=>M.plan(keepVariantOn===date ? {...s,keepVariantOn} : s,date);
   const inRange = (n,low,high) => Number.isInteger(n) && n>=low && n<=high;
   function validResult(row) {
@@ -57,6 +58,9 @@
         (!row.reps && row.id!=='shadow-boxing'))) return false;
     if (row.pairs!==undefined && (row.id!=='shadow-boxing' || !Array.isArray(row.pairs) ||
         !inRange(row.pairs.length,1,row.sets) || !row.pairs.every(n=>Number.isSafeInteger(n) && n>=0))) return false;
+    if (row.camera!==undefined && (row.id!=='shadow-boxing' || !Array.isArray(row.camera) ||
+        !inRange(row.camera.length,1,row.sets) || !row.camera.every((r,i)=>M.validCamera(r,r?.set) &&
+          r.set<=row.sets && (!i || row.camera[i-1].set<r.set)))) return false;
     if (row.perSet!==undefined && (!Array.isArray(row.perSet) || row.perSet.length!==row.sets ||
         !row.perSet.every(n=>inRange(n,1,200)) || (row.sets && Math.min(...row.perSet)!==row.reps))) return false;
     return row.sets && byId.get(row.id).group==='strength' ? row.reps>0 : row.reps===0;
@@ -91,6 +95,8 @@
     return p.blocks.every(b=>b && ids.delete(b.id) && inRange(b.sets,1,20) && inRange(b.reps,0,200) &&
       inRange(b.work,1,1800) && inRange(b.rest,0,1800) && inRange(b.seconds,1,1800) &&
       (b.pairs===undefined || (b.id==='shadow-boxing' && inRange(b.pairs,1,60))) &&
+      (b.focus===undefined || (b.id==='shadow-boxing' && b.coach && !p.reduced &&
+        ['guard','order','pace'].includes(b.focus) && b.response==='guided')) &&
       (b.coach===undefined || (b.id==='shadow-boxing' && inRange(b.coach,1,C.coach.levels.length) &&
         b.sets<=C.coach.rounds.length && (p.reduced || b.coach===1 || b.sets===8 && b.work===120))) &&
       ((b.scenes===undefined && b.response===undefined) ||
@@ -496,7 +502,8 @@
     const variantChoice = canStart && (p.blocks.some(b=>b.advanced) || keepVariantOn===activeDay) ?
       '<button class="text-btn" type="button" data-action="variant">'+(keepVariantOn===activeDay?'Вернуть усложнение':'Сегодня без усложнения')+'</button>' : '';
     const special=proposal?workoutTestCard(proposal):p.measuredLift?liftReceipt(p.measuredLift,activeDay===now):'';
-    const workout = p.blocks.length ? gear+special+(p.daily && !guided?note:'')+(doneToday||guided?'':brief)+variantChoice+
+    const camera=canStart && shadow && !guided ? cameraOption():'';
+    const workout = p.blocks.length ? gear+camera+special+(p.daily && !guided?note:'')+(doneToday||guided?'':brief)+variantChoice+
       (canStart&&!guided?test:'')+exerciseList(planned)+(guided?brief+test:'')
       +'<p class="transition-note">'+icon('clock')+'<span>На смену упражнения — '+length(p.transition)+'. Начинай, когда увидишь «Работа».</span></p>'
       : next || p.missed ? '' : '<p class="status-box">Следующая силовая тренировка — '+pretty(p.nextStrength)+'.</p>';
@@ -605,6 +612,8 @@
       : c.boxingSeconds ? row('Бой с тенью','Сумма раундов без пауз',length(c.boxingSeconds))
       : row('Бокс','За неделю нет замера','—');
     return pace+
+      (c.camera ? row('Разбор камеры',c.camera.cues?'Связки по команде в темпе':'Прямые удары за неделю',
+        c.camera.cues?c.camera.ok+' из '+c.camera.cues:c.camera.hits) : '')+
       (c.scenes ? row('Ситуационные раунды','Из всех раундов боя с тенью',c.scenes+' из '+c.rounds) : '')+
       row('Техника','Отметки «Техника сохранилась»',c.rated?c.clean+' из '+c.rated:'Нет оценок')+
       row('Нагрузка','Дни с трудностями',c.hard+' из '+c.sessions)+
@@ -635,6 +644,9 @@
       '<p class="subtle">Складываем повторы за последнее занятие, где ты выполнил все подходы упражнения и сохранил технику. Для сравнения должны совпасть комплекс, вариант упражнения, число подходов и отдых. Процент показывает изменение числа повторов.</p>'+
       (report.profile?.rated?'<p class="subtle">Для запаса берём последнюю оценку каждого упражнения в своём комплексе за неделю с момента настройки максимума. В рабочем диапазоне задание выполнено полностью и чисто, осталось 2–3 повтора. Разгрузки пропускаем.</p>':'')+
       '<p class="subtle">Для темпа делим число записанных пар прямых ударов на время этих раундов в минутах. Пропускаем раунды по ситуации. Если пар нет, показываем общее время боя с тенью. В сравнение темпа и повторов разгрузки не входят.</p>'+
+      (current.camera?'<p class="subtle">В разбор вошли подтверждённые раунды с видимостью рук от 85% времени. Всего раундов — '+current.camera.rounds+
+        '. Проверяем порядок ударов и возврат в защиту до следующей команды.'+
+        (current.camera.unknown?' Не удалось различить связок — '+current.camera.unknown+'. Их пропускаем.':'')+'</p>':'')+
       '<p class="subtle">Технику оцениваешь ты в силовых и бою с тенью. День с отметкой «Тяжело», ухудшением техники, неполным заданием или просьбой «Хочу легче» учитываем один раз. По этим сигналам программа снижает нагрузку. Усталость напрямую она не измеряет.</p></details>';
     return '<section class="progress week-review"><h2>Разбор за 7 дней</h2><p class="routine-focus">'+shortDate(start)+' — '+shortDate(asOf)+
       ' · '+current.sessions+' '+plural(current.sessions,'занятие','занятия','занятий')+'</p>'+
@@ -762,7 +774,7 @@
     const rows = measurements().reverse();
     if (!rows.length) return '';
     return '<details class="sources check-history"><summary>Проверки нагрузки · '+rows.length+icon('down')+'</summary>'+
-      rows.map(c=>'<p><strong>'+shortDate(c.date)+'</strong><span class="dose">'+esc(checkSummary(c))+'</span>'+reportButton(c)+'</p>').join('')+'</details>';
+      rows.map(c=>'<p><strong>'+shortDate(c.date)+'</strong><span class="dose">'+esc(checkSummary(c))+'</span>'+reportButton(c)+'</p>'+checkCamera(c)).join('')+'</details>';
   }
   function reportButton(c) {
     if (!state?.month || !M.timedCheck(c) || M.lastCheck(state,c.kind,localToday())!==c) return '';
@@ -1035,6 +1047,28 @@
         previewButton(item)+'<div class="plan-technique" hidden></div></div>';
     }).join('');
   }
+  function cameraOption() {
+    return '<div class="camera-option"><button type="button" class="camera-toggle" role="switch" aria-checked="false" aria-describedby="camera-info" data-action="camera">'+
+      icon('camera')+'<span>Проверять камерой</span><span class="camera-switch" aria-hidden="true"></span></button>'+
+      '<p class="subtle" id="camera-info">Порядок ударов, защита и темп. Замечания только на отдыхе.</p>'+
+      '<p class="subtle" id="camera-privacy" hidden>Перед стартом пробей двойку. Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
+  }
+  function launch(label,run) {
+    closePlanDemo();
+    if (main.querySelector('.camera-toggle[aria-checked=true]')) RoundsCamera.setup(label,run);
+    else run();
+  }
+  function cameraReport(rows,open=false) {
+    if (!rows?.length) return '';
+    const hits=rows.reduce((n,r)=>n+r.hits,0);
+    return '<details class="camera-report sources" '+(open?'open':'')+'><summary>Камера · '+hits+' '+plural(hits,'удар','удара','ударов')+icon('down')+'</summary>'+
+      rows.map(r=>'<div class="camera-row"><strong>Раунд '+r.set+'</strong><span>'+esc(RoundsCamera.line(r))+'</span>'+
+        '<span class="dose">'+esc(RoundsCamera.detail(r))+'</span></div>').join('')+
+      '<p class="subtle">Оценка по положению рук. Видимость показывает, какую часть раунда камера различала движения. Шаги, силу удара и точность блока она не оценивает.</p></details>';
+  }
+  function checkCamera(c) {
+    return M.pacedCheck(c) ? cameraReport(c.rounds.map(r=>r.camera).filter(Boolean)):'';
+  }
   function checkForm(a) {
     const box = a.kind==='boxing';
     const field = (name,label,values)=>'<fieldset class="options-list"><legend>'+label+'</legend><div class="fit-choices">'+
@@ -1048,10 +1082,13 @@
       return (!box && i%2===0 ? '<h3>'+esc(byId.get(r.id).name)+'</h3>':'')+
         '<div class="check-fields" role="group" aria-label="'+esc(byId.get(r.id).name)+' · '+title+'"><span>'+title+'<small class="dose">'+(box?'из '+total+(r.seconds<120?' · '+clock(r.seconds):''):clock(r.seconds))+'</small></span>'+
         '<label class="field">'+(box?'Пропуски':'Повторы')+'<input type="number" inputmode="numeric" name="count'+i+'" min="0" '+(box?'max="'+total+'" ':'')+'step="1" required value="'+esc(value)+'"></label>'+
-        '<label class="field">'+(box?'Усилие':'В запасе')+'<select name="effort'+i+'" required><option value="">Выбери</option>'+options+'</select></label></div>';
+        '<label class="field">'+(box?'Усилие':'В запасе')+'<select name="effort'+i+'" required><option value="">Выбери</option>'+options+'</select></label></div>'+
+        (r.camera?'<p class="camera-review subtle">Камера · '+esc(RoundsCamera.line(r.camera))+'. '+esc(RoundsCamera.detail(r.camera))+'</p>':'');
     }).join('');
     return '<form class="check-body" id="check-result"><h2>Проверь результаты</h2><p class="subtle">'+
-      (box?'Укажи пропуски в каждом раунде. Если успел выполнить все связки, поставь 0.':'Считай только чистые повторы. В запасе — сколько ещё мог бы выполнить с той же техникой.')+'</p>'+
+      (box ? a.rounds.some(r=>r.camera) ? 'Проверь пропуски. Если изменишь число, для этого раунда сохраним только твой счёт. Подтверждённый разбор останется в дневнике.' :
+        'Укажи пропуски в каждом раунде. Если успел выполнить все связки, поставь 0.' :
+        'Считай только чистые повторы. В запасе — сколько ещё мог бы выполнить с той же техникой.')+'</p>'+
       '<div class="check-fields-list">'+rounds+'</div>'+(box?'<p class="plan-note" id="pace-review" role="status" hidden></p>':'')+
       (a.stopped?'<p class="plan-note">Тест прерван. Можно сохранить выполненную часть. Следующее занятие этого вида станет легче.</p>':
         field('quality','Как прошла проверка?',box?{...qualities,clean:'Сохранил технику'}:qualities)+field('recovery','После минуты отдыха можешь спокойно произнести целую фразу?',{yes:'Да',no:'Пока нет'}))+
@@ -1069,6 +1106,7 @@
       if (ended) continue;
       const count=box?paceTotal(r,i)-field.valueAsNumber:field.valueAsNumber;
       const row={id:r.id,seconds:r.seconds,count,effort:effort.value};
+      if (r.camera && r.camera.ok===count && !r.camera.unknown && r.camera.seen>=85) row.camera=r.camera;
       rounds.push(row);
       ended=box && field.validity.valid && effort.value!=='' && !M.pacePassed(steps[i],row);
     }
@@ -1142,7 +1180,7 @@
       paced ? 'Ты удержал ритм раз в '+M.paceTest.steps[score.passed-1].interval+' с. Для обычных раундов берём '+Math.round(score.ratio*100)+'% этого темпа с поправкой на пропуски.' :
       box ? 'Стартовый ориентир — 80% темпа самого медленного раунда. По записям он может вырасти до 95%, максимум одна пара за две секунды. Сохраняй технику, даже если выйдет меньше.' :
       'Для каждого движения взяли меньший результат из двух подходов.';
-    return '<section class="check-body"><h2>'+levelNames[level]+'</h2><p>'+reason+'</p><div>'+rows+'</div>'+
+    return '<section class="check-body"><h2>'+levelNames[level]+'</h2><p>'+reason+'</p><div>'+rows+'</div>'+checkCamera(c)+
       '<p class="subtle">'+techniqueResult(c)+(c.quality==='short'?'':c.recovered?' · Дыхание восстановилось':' · Нужно больше отдыха')+'</p>'+
       (next?'<button type="button" class="month-row next-lesson" data-open-date="'+next.date+'"><span><span class="dose">Ближайшее занятие · '+pretty(next.date)+'</span><strong>'+
         esc(next.title)+'</strong><span class="dose">'+length(next.seconds)+'</span></span>'+icon('right')+'</button>':'')+
@@ -1177,10 +1215,10 @@
     const picker=Object.entries(M.checks).map(([key,t])=>'<button type="button" data-check="'+key+'" aria-pressed="'+(key===kind)+'">'+t.title+'</button>').join('');
     const options = box?'':'<div class="check-variants"><label class="field">Тяга с пола<select name="load"><option value="one">1 гиря · 12 кг</option><option value="two">2 гири по 12 кг</option></select></label>'+
       '<label class="field">Отжимания<select name="press"><option value="knees">С колен</option><option value="full" '+(full?'selected':'')+'>От пола</option></select></label></div>';
-    const instructions = box?'<strong>Считай пропуски.</strong> Опоздал или ошибся в связке — один пропуск. Не догоняй. На отдыхе отметь пропуски и усилие.':
+    const instructions = box?'Опоздал или перепутал удары — один пропуск. Не догоняй. На отдыхе проверь счёт и отметь усилие.':
       'Лимита повторов нет. Считай только полные движения с одинаковой амплитудой, которые успел закончить до сигнала. На отдыхе запиши результат. Между подходами — 2 минуты.';
     const rule = box?'Для следующего раунда выполни хотя бы 90% связок без тяжёлого усилия. Минимум по раундам — '+M.paceTest.steps.map(s=>s.minimum).join(', ')+'. Ответь до отсчёта последних 5 секунд отдыха. Иначе ускорения не будет.</p>'+
-      '<p>Засчитывай двойку, блок с ответной двойкой и четыре прямых как три отдельные связки. Телефон задаёт ритм. Оцениваешь технику и считаешь пропуски ты.</p>'+
+      '<p>Двойка, блок с ответной двойкой и четыре прямых — три отдельные связки. Камера предложит счёт. Если часть движений не видна, укажи пропуски сам. План учитывает итоговые числа после сохранения.</p>'+
       '<p>Самый быстрый ритм, который ты удержал, задаёт длину трёх стартовых раундов — 60, 90 или 120 секунд. Для обычной тренировки пересчитаем связки в пары ударов. На каждый пропуск вычтем по две пары. Возьмём 80% полученного темпа, если было легко, и 70%, если пришлось поработать.</p>'+
       '<p>Если повторная проверка не хуже, сохраним освоенный объём с учётом усталости и перерывов.':
       'Для каждого движения берём меньший результат. Если в обоих подходах оставалось 4 повтора или больше и во втором сохранилось хотя бы 90% повторов первого, берём 50%. В остальных полных подходах с запасом — 40%. Округляем до целого, минимум один повтор.</p>'+
@@ -1189,7 +1227,7 @@
     return heading+'<form id="check-start" class="check-body" data-kind="'+kind+'"><div class="check-picker" role="group" aria-label="Вид нагрузки">'+picker+'</div>'+
       '<div class="section-line"><h2>'+task.task+'</h2><span class="dose">'+(box?'до 9 мин 05 с':'15 мин 35 с')+'</span></div>'+
       (done?'<p class="plan-note">Сегодня уже есть запись. Оставь тест на другой день, когда восстановишься.</p>':'')+
-      (box?paceIntro():options+'<div class="check-exercises">'+testExercises({full})+'</div><div class="load-links">'+maxLink()+trialLink()+'</div>')+'<p>'+instructions+'</p>'+
+      (box?paceIntro()+cameraOption():options+'<div class="check-exercises">'+testExercises({full})+'</div><div class="load-links">'+maxLink()+trialLink()+'</div>')+'<p>'+instructions+'</p>'+
       '<p class="subtle">'+(box?'Голос включён. Не блокируй экран. ':'Двигайся плавно. Две гири выбирай, только если уже работал с этим весом. Оставь экран открытым. ')+(done?'':'Тест займёт отдельный день. ')+'При боли, головокружении или потере контроля остановись.</p>'+
       '<label class="choice"><input type="checkbox" required>Я размялся 5–10 минут, знаю движения и хорошо себя чувствую</label>'+
       '<button class="button" type="submit">Начать проверку</button>'+
@@ -1222,7 +1260,7 @@
           const b=h.plan?.blocks.find(b=>b.id===r.id);
           const label = b?.coach && !h.plan.reduced ? coachLabel(b) : b?.advanced ? 'Новый вариант' : '';
           return '<div class="history-row"><div><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+(label?' · '+esc(label):'')+'</span></div>'
-            +'<div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+rating(r)+'</span>':'')+'</div></div>';
+            +'<div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+rating(r)+'</span>':'')+'</div></div>'+cameraReport(r.camera);
         }).join('');
         return '<details class="history-card" '+(expanded?'open':'')+'><summary class="routine-head" id="entry-'+h.date+'"><span><strong>'+esc(title)+'</strong>'
           +'<span class="dose">'+date+(h.plan?.number?' · '+lessonNumber(h.plan):'')+(h.plan?.goal?' · '+esc(C.goals[h.plan.goal].short):'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
@@ -1235,7 +1273,7 @@
     return state.history.filter(h=>h.date<date).sort((a,b)=>b.date.localeCompare(a.date)).map(h=>({date:h.date,result:h.results.find(r=>r.id===id && r.sets>0)})).find(x=>x.result);
   }
 
-  function beginRecording(plan) {
+  function beginRecording(plan,observations) {
     if (!state || plan.date < state.start || state.history.some(h=>h.date===plan.date)) {
       go('today');
       show('Проверь дневник перед записью результата.');
@@ -1244,6 +1282,7 @@
     if (route() !== 'today') window.history.replaceState(null, '', '#today');
     activeDay = plan.date;
     recording = plan;
+    cameraRows=observations;
     render(true);
   }
 
@@ -1295,10 +1334,9 @@
     };
   }
   function startWorkout(plan) {
-    closePlanDemo();
     const from=recoveryElapsed(plan.measuredLift,plan);
-    RoundsPlayer.open(plan, {...soundCues(),from,onRecord:()=>beginRecording(plan),
-      onClose:()=>{if (plan.measuredLift) render(true);}});
+    launch('Начать тренировку',camera=>RoundsPlayer.open(plan, {...soundCues(),from,camera,onRecord:rows=>beginRecording(plan,rows),
+      onClose:()=>{if (plan.measuredLift) render(true);}}));
   }
   function measuredPlan(test,row) {
     return {...test.main,measuredLift:row,why:'Контрольный подход заменил обычные подходы упражнения «'+byId.get(row.id).name+'».'};
@@ -1343,6 +1381,9 @@
       const countsLabel = (b.circuit ? 'Повторы по кругам' : 'Повторы по подходам')+(i.side?' на сторону':'');
       const pairs = !p.reduced && (b.pairs || b.coach===1) ? '<label class="field">Пары в ровных раундах · необязательно<input name="pairs" type="text" aria-describedby="pairs-hint"></label>'+
         '<p class="subtle input-hint" id="pairs-hint">'+pairHint(b,b.sets)+'</p>' : '';
+      const review=i.id==='shadow-boxing' && cameraRows?.length ? cameraReport(cameraRows,true)+
+        '<label class="choice camera-confirm"><input type="checkbox" name="confirmCamera">Учесть разбор камеры в программе</label>'+
+        '<p class="subtle">Подтверди, если согласен. После двух занятий с одинаковой трудностью тренер изменит первый раунд. При плохой видимости счёт вводишь ты.</p>' : '';
       const measured = p.daily && (strength || b.id==='shadow-boxing');
       const useReserve = measured && strength;
       const quality = measured ? '<label class="field">'+(strength || p.reduced?'Техника':'Техника и команды')+
@@ -1351,7 +1392,7 @@
       return '<fieldset class="result-row" data-id="'+i.id+'"><legend>'+esc(i.name)+'</legend>'+
         '<p class="subtle">'+esc(i.load)+' · В плане '+esc(dose(i,b))+(b.coach && !p.reduced?' · '+esc(coachLabel(b)):'')+'</p>'+
         (last?'<p class="last-result">В прошлый раз, '+pretty(last.date)+' · '+esc(resultDose(last.result,i))+' · '+rating(last.result)+'</p>':'')+
-        '<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label>'+
+        review+'<div class="form-grid"><label class="field">'+setsLabel+'<input type="number" inputmode="numeric" name="sets" min="0" max="20" required value="'+b.sets+'"></label>'+
         '<label class="field">'+(strength?countsLabel:unit)+(strength?'<input type="text" name="counts" required value="'+Array(b.sets).fill(b.reps).join(', ')+'" aria-describedby="hint-'+i.id+'">':'<input type="number" inputmode="numeric" name="work" min="1" max="1800" value="'+b.work+'" required>')+'</label>'+
         '<label class="field">'+(useReserve?'Запас повторов':'Усилие')+'<select name="effort" required><option value="">'+(useReserve?'Сколько ещё?':'Как далось?')+'</option>'+
         Object.entries(efforts).map(([v,n])=>'<option value="'+v+'">'+(useReserve?reserve[v]:n)+'</option>').join('')+'</select></label></div>'+
@@ -1458,6 +1499,13 @@
       return;
     }
     const a=button.dataset.action;
+    if (a==='camera') {
+      const enabled=button.getAttribute('aria-checked')!=='true';
+      button.setAttribute('aria-checked',String(enabled));
+      button.parentElement.lastElementChild.hidden=!enabled;
+      button.setAttribute('aria-describedby',enabled?'camera-info camera-privacy':'camera-info');
+      return;
+    }
     if (button.dataset.max) {
       button.form.elements.pushups.value=button.dataset.max;
       refreshMaximum(button.form,button.form.elements.pushups);
@@ -1530,6 +1578,7 @@
     else if (Object.hasOwn(views,a)) go(a);
   });
   document.addEventListener('change',e=>{
+    if (e.target.name==='confirmCamera') fillCameraPairs(e.target.closest('.result-row'));
     if (e.target.matches('#check-start select')) {
       const form=e.target.form;
       closePlanDemo();
@@ -1565,8 +1614,17 @@
       row.querySelectorAll('[name="counts"],[name="work"],[name="pairs"],[name="effort"],[name="quality"]').forEach(el=>{el.disabled=e.target.value==='0';});
       const hint=row.querySelector('#pairs-hint');
       if (hint) hint.textContent=pairHint(recording.blocks.find(b=>b.id===row.dataset.id),e.target.valueAsNumber);
+      if (row.elements.confirmCamera) fillCameraPairs(row);
     }
   });
+  function fillCameraPairs(row) {
+    const {pairs,confirmCamera,sets}=row.elements;
+    if (!pairs || (pairs.value && pairs.dataset.estimate!==pairs.value)) return;
+    const block=recording.blocks.find(b=>b.id==='shadow-boxing');
+    const rows=M.pairRounds(block,sets.valueAsNumber).map(set=>cameraRows.find(r=>r.set===set));
+    const use=confirmCamera.checked && rows.every(r=>r && r.seen>=90 && !r.unknown && r.pairs);
+    pairs.value=pairs.dataset.estimate=use ? rows.map(r=>r.pairs).join(', ') : '';
+  }
   function pairHint(block,sets) {
     const rounds=M.pairRounds(block,sets);
     return rounds.length ? 'Считай только '+(rounds.length===1?'раунд ':'раунды ')+rounds.join(', ')+'. '+
@@ -1622,13 +1680,13 @@
       const kind=checkKind=form.dataset.kind;
       const steps=M.checkSteps(kind,testVariants(form));
       const date=localToday();
-      RoundsPlayer.measure(kind,steps,{...soundCues(),onResult(result,interrupted) {
+      launch('Начать проверку',camera=>RoundsPlayer.measure(kind,steps,{...soundCues(),camera,onResult(result,interrupted) {
         if (interrupted) show('Проверка прервана. Для точного замера держи приложение открытым.');
         if (result?.rounds.length && route()==='check') {
           attempt={...result,kind,date};
           render(true);
         }
-      }});
+      }}));
       return;
     }
     if (form.id==='check-result') {
@@ -1715,6 +1773,10 @@
         const work=Number(row.elements.work.value);
         if(!Number.isInteger(work)||work<1||work>1800) return formError('result-error','Укажи время работы в секундах от 1 до 1800.',row.elements.work);
         const result = {id,sets,reps:0,work,effort,quality};
+        if (row.elements.confirmCamera?.checked) {
+          const records=cameraRows.filter(r=>r.set<=sets);
+          if (records.length) result.camera=records;
+        }
         const input = row.elements.pairs;
         if (input?.value.trim()) {
           const parts = input.value.trim().split(/[,;\s]+/);
