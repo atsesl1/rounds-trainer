@@ -199,13 +199,16 @@
         return fail('Для камеры нужен актуальный Safari и защищённая ссылка. Таймер доступен без камеры.');
       }
       try {
-        worker=new Worker('./pose-worker.js');
-        worker.onmessage=receive;
-        worker.onerror=()=>fail('Не загрузилась модель. Открой приложение с интернетом и повтори.');
         timer=setTimeout(()=>fail('Загрузка заняла слишком много времени. Проверь доступ к камере и подключение к интернету.'),60000);
         const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:24}},audio:false});
         if (closed) { media.getTracks().forEach(t=>t.stop()); return; }
         stream=media;
+        // A slow first download must not consume the time spent granting access.
+        clearTimeout(timer);
+        timer=setTimeout(()=>fail('Загрузка модели прервалась. Проверь интернет или продолжи вручную.'),180000);
+        worker=new Worker('./pose-worker.js');
+        worker.onmessage=receive;
+        worker.onerror=()=>fail('Не загрузилась модель. Открой приложение с интернетом и повтори.');
         track().onended=()=>fail('Камера отключилась. Перезапусти её или продолжи вручную.');
         tell('opening','Включаем камеру','Держи экран открытым до конца тренировки.');
         watchdogStart();
