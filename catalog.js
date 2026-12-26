@@ -65,7 +65,7 @@ globalThis.RoundsCatalog = {
       source:'Колин Стюарт · StrongFirst',url:'https://www.strongfirst.com/group-exercise-class-kettlebell-training/#:~:text=Bring%20your%20own',
     },
   },
-  // Only for self-paced circuits. No max-test or pose model for these movements.
+  // Only for self-paced circuits. These movements have no single-set max test.
   bellItems:[
     {id:'swing',name:'Мах до груди',load:'1 гиря · 12 кг',steps:[[1,'До груди'],[2,'Замах']],
       tip:'Держи гирю двумя руками. Отведи таз назад. Разогнись в тазобедренных суставах, дай гире подняться до груди. Руки свободны. Не отклоняйся назад.'},

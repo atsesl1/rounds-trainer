@@ -493,10 +493,11 @@
         '<button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану на сегодня</button>';
     const details='<p class="bell-volume">'+bellVolume(t)+'</p>'+bellList(t)+
       '<p class="bell-pause">'+icon('clock')+bellRest(t)+'</p>'+
+      (canStart?cameraOption(true,false,true):'')+
       '<p class="subtle">Разминка 5 мин · работа до '+t.limit/60+' мин · заминка&nbsp;5&nbsp;мин</p>'+
       '<p class="plan-note"><strong>'+(control?'Контроль на время':'Ступень '+p.bell.level+' из 5')+'.</strong> '+esc(p.why)+'</p>'+
       (previous?'<p class="subtle">Прошлый результат · '+pretty(previous.date)+' · '+esc(bellSummary(previous))+'</p>':'')+
-      '<p>После каждого круга поставь гири на пол и нажми кнопку под списком. Все паузы входят во время. Считай только чистые повторы.</p>'+
+      '<p>Все паузы входят во время. Учитывай только чистые повторы. Без камеры отмечай круг кнопкой, когда поставишь гири на пол.</p>'+
       '<p class="subtle">Оставь приложение открытым. При боли, головокружении или потере контроля остановись.</p>'+
       '<details class="sources"><summary>Как выполнять комплекс '+icon('down')+'</summary>'+bellSource(t)+'</details>';
     if (canStart) RoundsTrack.preload().catch(()=>{});
@@ -510,7 +511,7 @@
   function bellFormat(s) {
     const active=M.bellMode(s);
     return '<details class="goal-picker sources"><summary><span>Гири · '+(active?'На время':'По подходам')+'</span>'+icon('down')+'</summary>'+
-      '<p>На время — замер Bell Basics Five и девять комплексов. По подходам — занятия по пособиям с камерой и личными максимумами.</p>'+
+      '<p>На время — замер Bell Basics Five и девять комплексов. По подходам — занятия по пособиям с личными максимумами. Камера доступна в обоих режимах.</p>'+
       '<button type="button" class="text-btn" data-bell-mode="'+(active?'classic':'timed')+'">'+
       (active?'Перейти на подходы':'Перейти на время')+icon('right')+'</button></details>';
   }
@@ -1497,13 +1498,16 @@
   function cameraLink(weighted=true) {
     return '<a class="text-btn check-link" href="#camera'+(weighted?'':'/boxing')+'">Проверить камеру без записи'+icon('right')+'</a>';
   }
-  function cameraOption(weighted=false,box=true) {
-    const what=weighted ? 'Счёт повторов, амплитуда, паузы и темп.'+(box?' В боксе — удары и защита.':'') : 'Порядок ударов, защита и темп.';
-    const setup=weighted ? 'Встань в полный рост.'+(box?' Затем пробей двойку.':'')+' Счёт примерный. Вес и безопасность движения камера не определяет.' : 'Перед стартом пробей двойку.';
+  function cameraOption(weighted=false,box=true,circuit=false) {
+    const what=circuit?'Упражнения и круги сменяются сами. Сверишь счёт после финиша.':
+      (weighted ? 'Счёт повторов, амплитуда, паузы и темп.'+(box?' В боксе — удары и защита.':'') : 'Порядок ударов, защита и темп.')+' Замечания только на отдыхе.';
+    const setup=circuit?'Встань в кадр для старта. Выполняй движения по порядку. Если счёт отстал, продолжай. Для перехода жестом поставь гири на пол и подними обе руки над головой на 2 секунды.':
+      weighted ? 'Встань в полный рост.'+(box?' Затем пробей двойку.':'')+' Счёт примерный. Вес и безопасность движения камера не определяет.' : 'Перед стартом пробей двойку.';
     return '<div class="camera-option"><button type="button" class="camera-toggle" role="switch" aria-checked="false" aria-describedby="camera-info" data-action="camera">'+
       icon('camera')+'<span>'+(weighted?'Считать повторы камерой':'Проверять камерой')+'</span><span class="camera-switch" aria-hidden="true"></span></button>'+
-      '<p class="subtle" id="camera-info">'+what+' Замечания только на отдыхе.</p>'+cameraLink(weighted)+
-      '<p class="subtle" id="camera-privacy" hidden>'+setup+' Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
+      '<p class="subtle" id="camera-info">'+what+'</p>'+(circuit?'':cameraLink(weighted))+
+      '<p class="subtle" id="camera-privacy" hidden>'+setup+(circuit?'<br>Счёт примерный. Камера не определяет вес.':'')+
+      ' Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
   }
   function launch(label,run,ids,workout) {
     closePlanDemo();
@@ -1765,20 +1769,73 @@
   }
 
   let bellDraft;
+  function bellTally(t,form) {
+    const {splits,laps=[]}=bellDraft, n=splits.length;
+    const totals=t.sizes.slice(0,n);
+    let invalid;
+    for (const [i,lap] of laps.entries()) {
+      totals[i]=0;
+      let valid=true;
+      for (const [j,counts] of lap.counts.entries()) {
+        const goal=t.rows[i][j];
+        for (const [side,count] of counts.entries()) {
+          const field=form?.elements['rep-'+i+'-'+j+'-'+side];
+          const value=field?field.value.trim():String(count);
+          if (!/^\d{1,3}$/.test(value) || +value>goal) {
+            invalid ??= {field,goal};
+            valid=false;
+          } else totals[i]+=Number(value);
+        }
+      }
+      const label=form?.querySelector('[data-lap-total="'+i+'"]');
+      if (label) {
+        label.textContent=valid?totals[i]+' из '+t.sizes[i]:'Проверь ввод';
+        const check=label.closest('summary').querySelector('[data-lap-check]');
+        if (check) check.hidden=valid && totals[i]===t.sizes[i] && !lap.review.length;
+      }
+    }
+    const extra=form?.elements.extra;
+    if (extra) {
+      const value=extra.value.trim();
+      if (!/^\d{1,3}$/.test(value) || +value>=t.sizes[n]) invalid={field:extra,goal:t.sizes[n]-1};
+      else totals[n]=Number(value);
+    }
+    return {totals,reps:totals.reduce((a,b)=>a+b,0),invalid};
+  }
+  function bellCameraLog(t,totals) {
+    const {laps,splits}=bellDraft;
+    if (!laps) return '';
+    const rows=laps.map(({counts,review},i)=>{
+      const partial=i===splits.length, check=totals[i]!==t.sizes[i] || review.length>0;
+      const fields=counts.map((pair,j)=>{
+        const id=t.moves[j],goal=t.rows[i][j];
+        return pair.map((count,side)=>{
+          const name=byId.get(id).name+(pair.length===2?(side?' · слева':' · справа'):'');
+          const note=review.includes(j)?' · проверь паузу':'';
+          return '<label class="field"><span>'+esc(name)+'<span class="dose">Камера · '+count+' из '+goal+note+'</span></span>'+
+            '<input required type="text" inputmode="numeric" name="rep-'+i+'-'+j+'-'+side+'" value="'+count+'" autocomplete="off"></label>';
+        }).join('');
+      }).join('');
+      return '<details class="sources"'+(check?' open':'')+'><summary><span>Круг '+(i+1)+
+        (partial?' · неполный':'<span data-lap-check'+(check?'':' hidden')+'> · сверь счёт</span>')+'</span><span data-lap-total="'+i+'">'+totals[i]+' из '+t.sizes[i]+'</span>'+
+        icon('down')+'</summary>'+fields+'</details>';
+    }).join('');
+    return '<section class="bell-camera-log"><h2>Сверь счёт камеры</h2><p class="subtle">Исправь пропуски и лишние повторы. В дневник попадёт только подтверждённый итог.</p>'+rows+'</section>';
+  }
   function bellRecord(p) {
-    const {ms,splits}=bellDraft,t=bellTask(p),n=splits.length;
+    const {ms,splits,laps}=bellDraft,t=bellTask(p),n=splits.length;
     const complete=n===t.rows.length;
-    const done=t.sizes.slice(0,n).reduce((a,b)=>a+b,0);
-    const possible=!complete && ms>(splits.at(-1)||0)+M.bellRest(t,splits);
+    const {totals,reps}=bellTally(t);
+    const possible=!complete && !laps?.[n] && ms>(splits.at(-1)||0)+M.bellRest(t,splits);
     const input=possible?'<label class="field">Сколько ещё в круге '+(n+1)+'?<span class="dose">Только чистые повторы'+
       (t.moves.some(id=>id.endsWith('-march'))?' и шаги':'')+', от 0 до '+(t.sizes[n]-1)+'.</span>'+
       '<input type="text" inputmode="numeric" name="extra" required autocomplete="off"></label>':'';
     const choices=(name,title,entries)=>'<fieldset class="options-list"><legend>'+title+'</legend><div class="bell-choices">'+
       Object.entries(entries).map(([v,text])=>'<label class="choice"><input required type="radio" name="'+name+'" value="'+v+'">'+text+'</label>').join('')+'</div></fieldset>';
     return '<section class="bell-log"><h1>'+esc(p.title)+'</h1><p class="bell-score">'+bellClock(ms)+'</p>'+
-      '<p><strong id="bell-total">'+bellAmount(t,done)+'</strong> · '+(complete?'Все круги':ms===t.limit*1000?'Лимит времени':'Завершено раньше')+'</p>'+
+      '<p><strong id="bell-total" aria-live="polite">'+bellAmount(t,reps)+'</strong> · '+(complete?(laps?'Финиш':'Все круги'):ms===t.limit*1000?'Лимит времени':'Завершено раньше')+'</p>'+
       (n?'<p class="subtle">'+bellSplits({plan:p,bell:bellDraft})+'</p>':'')+
-      '<form id="bell-form" class="check-body" novalidate>'+input+
+      '<form id="bell-form" class="check-body" novalidate>'+bellCameraLog(t,totals)+input+
       '<fieldset class="options-list"><legend>Усилие за весь комплекс</legend><div class="bell-scale">'+
       Array.from({length:10},(_,i)=>'<label><input type="radio" name="rating" value="'+(i+1)+'" required><span>'+(i+1)+'</span></label>').join('')+
       '</div><p class="dose">1 — очень легко, 10 — предел сил</p></fieldset>'+
@@ -1789,31 +1846,36 @@
         Object.entries(fits).map(([k,v])=>'<label class="choice"><input type="radio" name="fit" value="'+k+'">'+v+'</label>').join('')+'</div>'+
         '<label class="field">Заметка<textarea name="note" maxlength="160"></textarea></label></details>'+
       '<p role="alert" id="bell-error" class="form-error"></p>'+
-      '<button class="button" type="submit">Сохранить результат '+icon('check')+'</button>'+
+      '<button class="button" type="submit">'+(laps?'Подтвердить и сохранить':'Сохранить результат')+' '+icon('check')+'</button>'+
       '<button class="text-btn" type="button" data-action="discard-bell">Выйти без записи</button></form></section>';
   }
   function saveBell(form) {
     const p=recording;
     if (!p?.bell || !bellDraft || !state || p.date!==activeDay || state.history.some(h=>h.date===p.date)) return;
     const t=bellTask(p), {ms,splits}=bellDraft;
-    const n=splits.length, base=t.sizes.slice(0,n).reduce((a,b)=>a+b,0);
+    const n=splits.length;
     const {extra,rating,formQuality,limiter,fit,note}=form.elements;
     const error=(message,input)=>{
       if (input) {
+        const details=input.closest('details');
+        if (details) details.open=true;
         input.setAttribute('aria-invalid','true');
         input.setAttribute('aria-describedby','bell-error');
         input.closest('fieldset,.field').after(document.getElementById('bell-error'));
       }
       formError('bell-error',message,input);
     };
-    if (extra && (!/^\d{1,3}$/.test(extra.value.trim()) || +extra.value>=t.sizes[n]))
-      return error('Укажи повторы в неполном круге от 0 до '+(t.sizes[n]-1)+'.',extra);
-    const reps=base+Number(extra?.value||0);
-    if (!reps) return error('Для записи нужен хотя бы один повтор. Можно выйти без записи.',extra);
+    const {totals,reps,invalid}=bellTally(t,form);
+    if (invalid) return error('Укажи повторы целым числом от 0 до '+invalid.goal+'.',invalid.field);
+    if (totals[n]>=t.sizes[n])
+      return error('В неполном круге укажи меньше '+t.sizes[n]+' движений.',form.elements['rep-'+n+'-0-0']);
+    if (!reps) return error('Для записи нужен хотя бы один повтор. Можно выйти без записи.',extra || form.elements['rep-0-0-0']);
     if (!rating.value) return error('Оцени усилие от 1 до 10.',rating[0]);
     if (!formQuality.value) return error('Отметь, удалось ли сохранить технику.',formQuality[0]);
     if (!limiter.value) return error('Выбери, что повлияло на темп, или отметь запас.',limiter);
     const bell={ms,splits,reps,effort:Number(rating.value),quality:formQuality.value,limiter:limiter.value};
+    const roundReps=totals.slice(0,n);
+    if (roundReps.some((v,i)=>v!==t.sizes[i])) bell.roundReps=roundReps;
     const h={date:p.date,kind:p.kind,plan:p,results:[],fit:fit.value||undefined,note:note.value.trim()||undefined,bell};
     if (!validSession(h)) return error('Проверь время и число выполненных повторов. Запись не добавлена.');
     const next={...state,history:[...state.history,h]};
@@ -2212,10 +2274,14 @@
         check.closest('label').remove();
       }
       closePlanDemo();
-      RoundsPlayer.bellWorkout(p,soundCues(),result=>{
+      const sound=soundCues();
+      const run=camera=>RoundsPlayer.bellWorkout(p,sound,result=>{
         bellDraft=result;
         beginRecording(p);
-      });
+      },camera);
+      if (main.querySelector('.camera-toggle[aria-checked=true]'))
+        RoundsCamera.setup('Начать разминку',run,moves,null,sound);
+      else run();
       return;
     }
     if (button.dataset.workoutKind && state && view==='today') {
@@ -2309,11 +2375,10 @@
         invalid.removeAttribute('aria-describedby');
         document.getElementById('bell-error').textContent='';
       }
-      if (e.target.name==='extra' && bellDraft) {
-        const t=bellTask(recording),n=bellDraft.splits.length;
-        const base=t.sizes.slice(0,n).reduce((a,b)=>a+b,0);
-        const extra=e.target.value.trim();
-        document.getElementById('bell-total').textContent=bellAmount(t,base+(/^\d{1,3}$/.test(extra)&&+extra<t.sizes[n]?+extra:0));
+      if (bellDraft && (e.target.name==='extra' || e.target.name.startsWith('rep-'))) {
+        const t=bellTask(recording);
+        const {reps,invalid}=bellTally(t,e.target.form);
+        document.getElementById('bell-total').textContent=invalid?'Проверь число повторов':bellAmount(t,reps);
       }
     }
     if (e.target.dataset.lift) refreshMaximum(e.target.form,e.target);

@@ -657,6 +657,18 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .bell-log .field :is(select,input,textarea) { min-height: 46px; width: 100%; max-width: 100%; background: var(--paper); color: var(--ink) }
 .bell-log .field input { font-size: 1.25rem; max-width: 8rem }
 .bell-log .field select { text-overflow: ellipsis }
+.bell-camera-log .sources { margin: 0 }
+.bell-camera-log .subtle { margin-block: 4px 12px }
+.bell-camera-log summary span:first-child { flex: 1 }
+.bell-camera-log [data-lap-total] { font-variant-numeric: tabular-nums; color: var(--accent) }
+.bell-camera-log .field {
+  display: grid; grid-template-columns: minmax(0,1fr) 4rem; align-items: center;
+  gap: 12px; margin-block: 6px 12px; font-size: 1rem;
+}
+.bell-camera-log .field input { text-align: center; font-variant-numeric: tabular-nums }
+.bell-camera-log .dose { display: block; font-weight: 400; margin-top: 3px }
+.bell-camera-log .sources[open] { padding-bottom: 4px }
+.bell-camera-log .sources[open] > summary { color: var(--accent) }
 .bell-score { font-size: 2.5rem; color: var(--accent); letter-spacing: -.03em; font-weight: 750; margin-top: 12px }
 .bell-scale { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 8px; margin-bottom: 8px }
 .bell-scale label { position: relative; cursor: pointer; min-width: 0 }
@@ -1165,6 +1177,45 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .bell-board small { display: block; color: var(--gong-muted); font-weight: 500; margin-top: 3px; font-size: .9375rem }
 .bell-board [aria-expanded=true] span { text-decoration: underline; text-underline-offset: .15em }
 .bell-audio { color: var(--gong-muted); font-size: .9375rem }
+.bell-player .player-actions:has([hidden]) { display: none }
+.bell-day .camera-option:has(#camera-privacy) { padding-bottom: 10px }
+.bell-day #camera-info { margin-top: 6px }
+.bell-day #camera-privacy { text-wrap: pretty }
+.bell-player[data-counting] .check-prompt {
+  display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+}
+.bell-player[data-counting] .player-count { margin-inline: 0; text-align: start }
+.bell-player[data-counting] .player-time {
+  grid-area: 1 / 2; text-align: end; margin: 0; font-size: 1.375rem; color: var(--gong-muted);
+}
+.bell-player[data-counting] :is(.player-command,.check-hint,h2,.bell-counter) { grid-column: 1 / -1 }
+.bell-player[data-counting] .player-command { margin-top: 12px; font-size: min(10vw,6dvh,3rem) }
+.bell-counter {
+  color: var(--gong-time); font: 800 min(20vw,12dvh,6rem)/1.08 var(--gong-display);
+  font-variant-numeric: tabular-nums; letter-spacing: -.025em; margin-block: 4px;
+}
+.bell-player[data-counting] h2 { font-size: 1.5rem; line-height: 1.15; text-wrap: balance }
+.bell-player[data-counting] .bell-board button { padding-inline: 10px }
+.bell-board [aria-current=step] {
+  color: var(--gong-bg); background: var(--gong-time); border-radius: 14px;
+}
+.bell-board [aria-current=step] :is(strong,small) { color: inherit }
+.bell-board [aria-current=step]:focus-visible { outline-offset: 3px }
+.bell-player .camera-monitor { margin-block: 0 }
+@media (max-height:740px) {
+  .bell-player[data-counting] .player-command { margin-top: 4px; font-size: min(9vw,5dvh) }
+  .bell-player[data-counting] .bell-counter { font-size: min(18vw,10dvh); margin: 0 }
+  .bell-player[data-counting] h2 { font-size: 1.25rem }
+}
+@media (orientation:portrait) and (max-height:680px) {
+  .bell-player[data-counting] .bell-board button:not([aria-current]) small { display: none }
+}
+@media (orientation:landscape) and (max-height:540px) {
+  .bell-player[data-counting] .bell-board button { min-height: 44px; padding-block: 4px }
+  .bell-player[data-counting] .bell-board button:not([aria-current]) small { display: none }
+  .bell-player[data-counting] .player-command { font-size: min(7vw,9dvh) }
+  .bell-player[data-counting] .bell-counter { font-size: min(10vw,16dvh) }
+}
 @media (max-height:740px) {
   .bell-player .player-controls { gap: 4px }
   .bell-player .check-prompt { padding-bottom: 8px }

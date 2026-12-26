@@ -213,6 +213,209 @@
     };
   }
 
+  // Timed circuits have no per-exercise clock. Track two adjacent movements
+  // only. Each needs its own starting pose, excursion and return. A plan is
+  // never evidence that a rep happened. Side 0 is anatomical right.
+  function geometry({p,scale}) {
+    const y=(a,b)=>(a[1]-b[1])/scale;
+    const visible=(...joints)=>Math.min(...joints.map(j=>j[2]))>=.55;
+    const limbs=[1,0].map(i=>{
+      const [s,e,r,b,k,a]=[1,3,5,7,9,11].map(n=>p[n+i]);
+      return {
+        arm:visible(s,e,r,b), leg:visible(b,k,a), torso:visible(s,b,k),
+        up:y(b,s), hand:y(r,b), reach:y(r,s), elbow:y(e,b),
+        flex:angle(s,e,r), hip:angle(s,b,k), knee:angle(b,k,a),
+        length:Math.abs(a[0]-b[0])/scale, height:y(a,b),
+        raised:visible(p[0],s,r) && y(p[0],r)>.04 && y(s,r)>.30,
+        confidence:Math.min(s[2],e[2],r[2],b[2])
+      };
+    });
+    const [r,l]=limbs, arm=r.confidence>l.confidence?r:l;
+    const legs=limbs.filter(m=>m.leg);
+    const knee=legs.length===2?mean(r.knee,l.knee):legs[0]?.knee;
+    const tilt=mean(r.up,l.up);
+    return {limbs,arm,legs,tilt,knee,step:Math.abs(y(p[9],p[10])),foot:Math.abs(y(p[11],p[12])),
+      gesture:tilt>.8 && knee>135 && r.raised && l.raised};
+  }
+
+  // -1 at home, 0 between positions, 1 at the far end. Missing or
+  // incompatible views break a trajectory instead of joining two half reps.
+  function position(id,side,{limbs,arm,legs,tilt,knee,step,foot}) {
+    const pose=(home,peak)=>home?-1:peak?1:0;
+    const {hand,flex}=arm;
+    const hip=limbs.every(a=>a.torso)?mean(limbs[0].hip,limbs[1].hip):arm.hip;
+    switch (id) {
+      case 'double-deadlift':
+        if (arm.arm && arm.torso && flex>125 && hand>-.2 && tilt>.18)
+          return pose(hip<112 && hand>.4,hip>148 && tilt>.83 && hand<.4);
+        break;
+      case 'goblet-squat': case 'goblet-hold': case 'pair-squat': {
+        const rack=id==='pair-squat' ? hand>-.2 && flex>120 && tilt>.78 : hand<-.25 && flex<125;
+        if (arm.arm && rack && tilt>.52 && legs.length)
+          return pose(knee>149,knee<130);
+        break;
+      }
+      case 'row': case 'bell-row': {
+        const a=id==='row'?limbs[side]:arm;
+        if (!a.arm || tilt<.18 || tilt>.87 || !limbs.some(m=>m.torso && m.hip<134)) break;
+        if (id==='row') return pose(a.elbow>-.08 && a.hand>.3,a.elbow<-.38 && a.hand<.26 && a.flex<128);
+        return pose(a.hand>.54,a.hand<.12 && a.flex<118);
+      }
+      case 'swing':
+        if (arm.arm && arm.torso && flex>124 && tilt>.2)
+          return pose(hand>.05 && hip<138,hand<-.48 && hip>142 && tilt>.78);
+        break;
+      case 'farmer-march': case 'suitcase-march':
+        if (legs.length===2 && tilt>.76 && arm.arm && hand>-.25)
+          return pose(step<.14 && foot<.20,step>.21 && foot>.21);
+        break;
+      case 'pushup':
+        if (tilt<.53 && arm.arm && legs.some(m=>m.length>.75 && m.knee>135 && m.hip>135))
+          return pose(flex>132 && arm.reach>.82,flex<110 && arm.reach<.75);
+        break;
+      case 'bird-dog': {
+        if (tilt>.52 || !legs.length) break;
+        const extended=limbs.findIndex((a,i)=>{
+          const leg=limbs[1-i];
+          return a.arm && a.reach<.35 && leg.leg && leg.knee>134 && leg.length>.82 && leg.height<.55;
+        });
+        if (extended!==-1) return extended+1;
+        return pose(limbs.every(a=>a.reach>.65) && knee<113,false);
+      }
+      case 'step-burpee':
+        if (arm.arm && legs.length)
+          return pose(tilt>.82 && knee>139,tilt<.42 && arm.reach>.7 && legs.some(m=>m.length>1 && m.knee>135));
+        break;
+    }
+  }
+
+  function excursion(id,side) {
+    let last,previous,since,armed=false,start,peak,hold=0;
+    function reset() {
+      previous=peak=start=undefined;
+      armed=false;
+      hold=0;
+    }
+    function add(t,g) {
+      const value=g && position(id,side,g);
+      if (t-last>.46 || t-start>18) reset();
+      if (value==null) return;
+      last=t;
+      if (value!==previous) {
+        since=t;
+        previous=value;
+      }
+      if (value!==-1 && armed) start ??= t;
+      // Two or more consistent frames at each turn, independent of FPS.
+      if (t-since<.045) return;
+      if (value===-1) {
+        const rep=peak && since-start>=(id.endsWith('-march')?.22:.35) ?
+          {start,side:id==='bird-dog'?peak-1:side,short:id==='goblet-hold' && hold<1.6} : null;
+        peak=start=undefined;
+        hold=0;
+        armed=true;
+        return rep;
+      }
+      if (armed && value>0) {
+        peak ??= value;
+        hold=Math.max(hold,t-since);
+      }
+    }
+    return {add,reset};
+  }
+
+  function circuit(task,lap,carry=false) {
+    const targets=task.rows[lap], ids=task.moves;
+    const counts=task.sides.map(n=>Array(n).fill(0));
+    const review=new Set();
+    let move=0,side=0,current,ahead,last,missing,unseen=false,raised,canSkip=false,nextLap;
+    const done=()=>move===ids.length;
+    const both=()=>task.sides[move]===2 && ids[move]!=='bird-dog';
+    const changeArm=()=>both() && side===0;
+    function prepare() {
+      if (done()) return;
+      current=excursion(ids[move],side);
+      // A suitcase carry has the same footwork on both sides. Cue the
+      // switch at the quota, without claiming to see which hand holds it.
+      if (changeArm()) ahead=ids[move]==='row'?excursion('row',1):null;
+      else if (move+1<ids.length) ahead=excursion(ids[move+1],0);
+      else ahead=!task.rest && lap+1<task.rows.length?excursion(ids[0],0):null;
+    }
+    function advance() {
+      if (changeArm()) side=1;
+      else {move++;side=0;}
+      prepare();
+    }
+    function credit(rep) {
+      const row=counts[move], i=rep.side;
+      if (row[i]>=targets[move]) return;
+      row[i]++;
+      if (rep.short) review.add(move);
+      if (ids[move]==='bird-dog') {
+        if (row.every(n=>n===targets[move])) advance();
+        else side=row[1-i]<targets[move]?1-i:i;
+      } else if (row[i]===targets[move]) advance();
+    }
+    function reset() {
+      current.reset();
+      ahead?.reset();
+      raised=undefined;
+      canSkip=false;
+    }
+    function add(t,points,w,h) {
+      if (done() || !Number.isFinite(t) || t<0 || t<=last) return;
+      if (t-last>.35) reset();
+      last=t;
+      const frame=body(points,w,h), g=frame && geometry(frame);
+      const was=unseen;
+      if (!g || !g.arm.arm || !g.limbs.some(m=>m.torso)) {
+        missing ??= t;
+        if (t-missing>=1.5) unseen=true;
+        raised=undefined;
+        current.add(t);
+        ahead?.add(t);
+        return was!==unseen;
+      }
+      missing=undefined;
+      unseen=false;
+      // A deliberate two-hand signal can rescue the last missed rep.
+      // Latch until both hands come down so a long gesture advances once.
+      if (g.gesture) {
+        if (canSkip) {
+          raised ??= t;
+          if (t-raised>=2) {
+            reset();
+            advance();
+            return true;
+          }
+        }
+        current.reset();
+        ahead?.reset();
+        return was!==unseen;
+      }
+      if (g.limbs.every(m=>!m.raised && m.reach>0)) canSkip=true;
+      raised=undefined;
+      const rep=current.add(t,g);
+      if (rep) {
+        ahead?.reset();
+        credit(rep);
+        return true;
+      }
+      const following=ahead?.add(t,g);
+      if (following) {
+        advance();
+        if (done()) nextLap=following.start;
+        else credit(following);
+        return true;
+      }
+      return was!==unseen;
+    }
+    prepare();
+    if (carry) credit({side:0});
+    return {add,reset,live:()=>({move,side,done:done(),unseen,nextLap,review:[...review],counts:counts.map(c=>[...c])})};
+  }
+
+
   const issues={
     partial:['Короткая амплитуда','Сохрани одинаковый размах движения.'],
     pause:['Короткая пауза','Удерживай паузу две секунды.'],
@@ -254,5 +457,5 @@
     return {key,n,late,title:issues[key][0],tip:issues[key][1]};
   }
 
-  globalThis.RoundsLifting={kind,fits,round,score,summary,valid,issues,concern,clip:(part,n)=>review.get(part)?.get(n)};
+  globalThis.RoundsLifting={kind,fits,round,circuit,score,summary,valid,issues,concern,clip:(part,n)=>review.get(part)?.get(n)};
 })();

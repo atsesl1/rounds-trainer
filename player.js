@@ -889,10 +889,9 @@
     timer=setInterval(tick,100);
   }
 
-  // A lap is real work acknowledged by the athlete. Only warm-up, rests and
-  // cool-down advance automatically. The main clock never stops between taps.
-  function bellWorkout(plan,sound,onResult) {
-    if (document.querySelector('.workout-player[open]')) return;
+  // Manual taps and observed laps share one stopwatch, including all rests.
+  function bellWorkout(plan,sound,onResult,camera) {
+    if (document.querySelector('.workout-player[open]')) return camera?.close();
     const task=RoundsModel.bellTask(plan.routine,plan.bell.level);
     const items=new Map([...RoundsCatalog.items,...RoundsCatalog.bellItems].map(i=>[i.id,i]));
     const {dialog,position,label,time,title,hint,technique}=checkDialog(plan.title,`
@@ -905,10 +904,17 @@
       </div>
       <p class="bell-audio" role="status" hidden></p>`);
     dialog.classList.add('bell-player');
+    const counter=document.createElement('p');
+    counter.hidden=true;
+    counter.className='bell-counter';
+    counter.setAttribute('role','status');
+    title.before(counter);
     const board=dialog.querySelector('.bell-board'),action=dialog.querySelector('.player-primary');
     const stop=dialog.querySelector('.bell-stop'),undo=dialog.querySelector('.bell-undo');
     const voice=dialog.querySelector('.player-voice'), audioNote=dialog.querySelector('.bell-audio');
-    const splits=[], limit=task.limit*1000;
+    const splits=[], laps=[], limit=task.limit*1000;
+    const auto=()=>camera?.enabled();
+    let carry=false, lostAt=-Infinity;
     const lock=RoundsPlayback.screenLock(()=>{});
     const speech=RoundsVoice.create();
     const warm=RoundsModel.testProtocol.warmup;
@@ -952,6 +958,9 @@
       demo=item && RoundsTechnique.create(technique,item);
       if (demo && !matchMedia('(prefers-reduced-motion: reduce)').matches) demo.play();
     }
+    function dose(n,step) {
+      return step?RoundsModel.spokenCount(n,'шаг','шага','шагов'):RoundsModel.spokenCount(n,'повторение','повторения','повторений');
+    }
     function list(index,read) {
       const row=task.rows[index], keys=[index?'bell:work':'bell:start','circuit:'+(index+1)], words=['Круг '+(index+1)];
       board.replaceChildren();
@@ -975,13 +984,98 @@
         };
         board.append(line);
         keys.push('name:'+id,(step?'steps:':'reps:')+n);
-        words.push(item.name+', '+n+(step?' шагов':' повторов'));
+        words.push(item.name+', '+dose(n,step));
         if (item.side) {
           keys.push(id==='bird-dog'?'bell:alternate':'bell:side');
           words.push(id==='bird-dog'?'Чередуй стороны':'На каждую сторону. Сначала справа, потом слева');
         }
       }
       if (read) announce(keys,words.join('. '),25);
+    }
+    function cue(lap,{move,side,counts},first) {
+      const id=task.moves[move], item=items.get(id), n=task.rows[lap][move], step=id.endsWith('-march');
+      const done=id==='bird-dog'?counts[move][0]+counts[move][1]:counts[move][side];
+      const remaining=id==='bird-dog' && done?2*n-done:n-done;
+      const keys=first?[lap?'bell:work':'bell:start','circuit:'+(lap+1)]:[];
+      const words=first?['Круг '+(lap+1)]:[];
+      if (item.side && id!=='bird-dog') {
+        if (side && !done) {
+          keys.push('change:'+id);
+          words.push(item.sideCues.change);
+        }
+        const key=side?'second':'first';
+        keys.push(key+':'+id);
+        words.push(item.sideCues[key]);
+      } else {
+        keys.push('name:'+id);
+        words.push(item.name);
+      }
+      if (done) keys.push('bell:more');
+      keys.push((step?'steps:':'reps:')+remaining);
+      words.push((done?'Ещё ':'')+dose(remaining,step));
+      if (id==='bird-dog') {
+        keys.push(done?'bell:alternate':'bell:each');
+        words.push((done?'':'На каждую сторону. ')+'Чередуй стороны.');
+      }
+      announce(keys,words.join('. '));
+    }
+    function observe(i,now) {
+      if (stage!=='work' || result || splits.length!==i || !auto()) return;
+      const ms=elapsed();
+      if (ms>=limit) return finish(limit);
+      const prev=laps[i];
+      laps[i]=now;
+      if (now.done) {
+        carry=now.nextLap!==undefined;
+        return mark(carry?Math.round(now.nextLap*1000):ms);
+      }
+      const {move,side,counts,unseen}=now, id=task.moves[move];
+      const alternate=id==='bird-dog', n=task.rows[i][move];
+      const changed=!prev || prev.move!==move || (!alternate && prev.side!==side);
+      if (changed) {
+        if (prev) film(null);
+        for (const [j,line] of [...board.children].entries()) {
+          line.setAttribute('aria-expanded','false');
+          if (j===move) line.setAttribute('aria-current','step');
+          else line.removeAttribute('aria-current');
+          if (j<move) {
+            const full=counts[j].every(c=>c===task.rows[i][j]);
+            if (!full) line.querySelector('strong').textContent=counts[j].join('+')+'/'+task.rows[i][j];
+            line.querySelector('small').textContent=full && !now.review.includes(j)?'Готово':'Сверить после финиша';
+          }
+        }
+        title.textContent=items.get(id).name;
+        cue(i,now,!prev);
+      }
+      const count=alternate?counts[move][0]+counts[move][1]:counts[move][side];
+      const target=alternate?n*2:n;
+      const value=count+' / '+target;
+      if (counter.textContent!==value) {
+        counter.textContent=value;
+      }
+      counter.setAttribute('aria-label',title.textContent+' · '+count+' из '+target);
+      const sideText=task.sides[move]===2?(side?'Левая рука':'Правая рука'):'';
+      if (unseen!==prev?.unseen) label.textContent=unseen?'Вернись в кадр':'Работа';
+      const help=unseen?'Время идёт. Счёт возобновится сам.':alternate?'Чередуй стороны · по '+n:
+        sideText || (id.endsWith('-march')?'Шаги на месте':'Камера считает повторы');
+      if (hint.textContent!==help) hint.textContent=help;
+      if (unseen && ms-lostAt>15000) {
+        lostAt=ms;
+        announce(['bell:lost'],'Тебя не видно. Проверь, что ты в кадре.');
+      }
+    }
+    function manual() {
+      if (result || !dialog.open) return;
+      if (stage==='work') {
+        delete dialog.dataset.counting;
+        label.textContent='Работа';
+        counter.hidden=title.hidden=true;
+        action.hidden=false;
+        film(null);
+        list(splits.length,false);
+        hint.textContent='Дальше отмечай круги кнопкой. Сверишь счёт после финиша.';
+      }
+      announce(['bell:manual'],'Камера выключена. Отмечай круги кнопкой.');
     }
     function enter(next) {
       if (stage===next) return;
@@ -992,16 +1086,19 @@
       dialog.scrollTop=0;
       const warming=next.startsWith('warm'), working=next==='work', resting=next==='rest', ready=next==='ready';
       dialog.dataset.stage=warming?'warmup':(result?'rest':stage);
+      const counting=working && auto();
+      dialog.toggleAttribute('data-counting',!!counting);
+      counter.hidden=!counting;
       hint.setAttribute('aria-live',resting?'off':'polite');
       undo.hidden=!resting;
       const i=splits.length;
       board.hidden=!(working || resting || ready);
-      action.hidden=ready || resting;
+      action.hidden=ready || resting || !!counting;
       action.disabled=false;
       stop.hidden=!!result;
       stop.textContent=warming || ready?'Выйти':'Закончить раньше';
       time.setAttribute('aria-label',working?'Общее время с паузами':'Осталось времени');
-      title.hidden=working || resting;
+      title.hidden=working && !counting || resting;
       position.textContent=plan.title;
       if (warming) {
         const item=items.get(warm[Number(next.at(-1))].id);
@@ -1014,16 +1111,23 @@
       } else if (ready) {
         label.textContent='Готовься';
         title.textContent='Круг 1 из '+task.rows.length;
-        hint.textContent='Начни по сигналу. Паузы входят во время.';
+        hint.textContent=auto()?'Для перехода жестом поставь гири на пол и подними обе руки на 2 секунды.':'Начни по сигналу. Паузы входят во время.';
         list(0,false);
-        announce(['bell:ready'],'Поставь гири рядом. Приготовься.');
+        if (auto()) announce(['bell:gesture'],hint.textContent,5);
+        else announce(['bell:ready'],'Поставь гири рядом. Приготовься.');
       } else if (working || resting) {
         label.textContent=working?'Работа':'Отдых';
         position.textContent=(working?'Круг ':'Дальше · круг ')+(i+1)+' из '+task.rows.length;
         if (working) hint.textContent='Лимит '+clock(task.limit)+' · нажми на движение для показа';
-        list(i,working);
+        list(i,working && !counting);
         action.textContent=i===task.rows.length-1?'Закончить последний круг':'Круг '+(i+1)+' готов';
         sound.onPhase({kind:next});
+        if (counting) {
+          const circuit=RoundsLifting.circuit(task,i,carry);
+          carry=false;
+          observe(i,circuit.live());
+          camera.watch({circuit,update:now=>observe(i,now)},()=>elapsed()/1000);
+        }
         if (resting) {
           const rest=RoundsModel.bellRest(task,splits)/1000;
           announce(rest===60 || rest===45?['rest','time:'+rest]:['rest'],'Отдых. '+Math.ceil(rest)+' секунд.');
@@ -1032,20 +1136,35 @@
         const full=i===task.rows.length;
         const end=next==='end';
         label.textContent=end?'Готово':'Заминка';
-        title.textContent=full?'Все круги за '+clock(Math.ceil(result.ms/1000)):
+        title.textContent=full?(laps.length?'Время · ':'Все круги за ')+clock(Math.ceil(result.ms/1000)):
           (result.ms===limit?'Лимит времени':'Завершено раньше')+' · '+clock(Math.ceil(result.ms/1000));
         hint.textContent=(end?'': 'Спокойный шаг, восстанови дыхание. ')+
-          (full?'Подтверди результат.':'Укажи повторы в последнем неполном круге.');
+          (laps.length?'Сверь повторы перед записью.':full?'Подтверди результат.':'Укажи повторы в последнем неполном круге.');
         action.textContent='К результату';
         if (!end) film(items.get('loose-march'));
         sound.onPhase();
-        announce(end?['finish']:full?['bell:end']:result.ms===limit?['bell:limit','bell:cool']:['bell:cool'],title.textContent+'. '+hint.textContent);
-        if (end) { clearInterval(timer); lock.setActive(false); }
+        const keys=end?['finish']:full?['bell:end']:result.ms===limit?['bell:limit','bell:cool']:['bell:cool'];
+        if (laps.length) keys.push(end?'bell:review':'bell:check');
+        announce(keys,title.textContent+'. '+hint.textContent);
+        if (end) {
+          clearInterval(timer);
+          lock.setActive(false);
+          if (laps.length) timer=setTimeout(()=>dialog.close('result'),3500);
+        }
       }
     }
     function finish(ms) {
-      result={ms,splits:[...splits]};
+      camera?.close();
+      result={ms,splits:[...splits],...(laps.length?{laps}:{})};
       enter('cool');
+      tick();
+    }
+    function mark(ms) {
+      if (stage!=='work' || result || ms<=(splits.at(-1)||0)+RoundsModel.bellRest(task,splits)) return;
+      camera?.discard();
+      splits.push(ms);
+      if (splits.length===task.rows.length) return finish(ms);
+      stage='';
       tick();
     }
     function tick() {
@@ -1090,13 +1209,14 @@
       }
       const ms=elapsed();
       if (ms>=limit || stage!=='work' || remaining() || ms-(splits.at(-1)||0)<1000) return tick();
-      splits.push(ms);
-      if (splits.length===task.rows.length) return finish(ms);
-      stage='';
-      tick();
+      mark(ms);
     };
     undo.onclick=()=>{
-      if (stage==='rest' && splits.length && elapsed()<limit) { splits.pop(); tick(); }
+      if (stage==='rest' && splits.length && elapsed()<limit) {
+        splits.pop();
+        laps.splice(splits.length);
+        tick();
+      }
     };
     stop.onclick=exit;
     dialog.oncancel=e=>{e.preventDefault();exit();};
@@ -1106,6 +1226,7 @@
       clearInterval(timer);
       document.removeEventListener('visibilitychange',resume);
       window.removeEventListener('hashchange',interrupt);
+      camera?.close();
       quiet();speech.close();demo?.close();lock.close();
       sound.onActive(false);
       sound.onRelease();
@@ -1117,10 +1238,15 @@
       voiceEnabled=voice.checked;
       try { localStorage.setItem(voiceKey,voiceEnabled?'on':'off'); } catch {}
       quiet();
-      if (voiceEnabled) sound.onGesture(false).then(()=>{stage='';tick();});
+      if (voiceEnabled) sound.onGesture(false).then(()=>{
+        if (!dialog.open) return;
+        if (auto() && stage==='work') cue(splits.length,laps[splits.length],false);
+        else {stage='';tick();}
+      });
     };
     window.addEventListener('hashchange',interrupt);
     document.addEventListener('visibilitychange',resume);
+    camera?.attach(dialog,sound.context,manual);
     dialog.showModal();
     lock.setActive(true);
     sound.onActive(true);

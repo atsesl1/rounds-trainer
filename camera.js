@@ -181,11 +181,11 @@
     host.append(form);
   }
 
-  function setup(buttonText,run,ids=[],probe) {
+  function setup(buttonText,run,ids=[],probe,circuitSound) {
     if (document.querySelector('.workout-player[open]')) return;
-    const weighted=ids.some(id=>lifts.kind(id));
+    const weighted=!!circuitSound || ids.some(id=>lifts.kind(id));
     const punches=!weighted || ids.includes('shadow-boxing');
-    let fullBody=weighted, framedAt;
+    let fullBody=weighted, framedAt, lastFrame;
     const dialog=document.createElement('dialog');
     dialog.className='workout-player camera-setup';
     dialog.setAttribute('aria-label','Проверка камеры');
@@ -203,6 +203,12 @@
     const instruction=dialog.querySelector('.camera-instruction');
     const boxingSetup=instruction.textContent;
     if (weighted) instruction.textContent='Поставь телефон устойчиво, чуть сбоку. Встань без веса так, чтобы были видны руки и ноги до стоп.';
+    if (circuitSound) {
+      // Unlock sound on the tap, before the athlete walks away from Safari.
+      circuitSound.onGesture(false);
+      instruction.textContent='Поставь телефон чуть сбоку. Встань без гирь в полный рост. Оставь место над головой'+
+        (ids.some(id=>['bird-dog','pushup','step-burpee'].includes(id))?' и для упражнений на полу. На полу повернись боком к камере.':'.');
+    }
     if (probe) {
       dialog.querySelector('h2').textContent=weighted?'Пробный подход':'Пробный раунд';
       if (weighted) instruction.textContent='Встань без веса в полный рост. Оставь место над головой и под стопами.';
@@ -218,7 +224,7 @@
     let worker, stream, ready=false, playing=false, closed=false, setting=true, pending, animation, timer, watchdog;
     let profile, observe=boxing.calibration(), lastStamp=-100, lastVideo=-1, lastGood=0, retryAt=0;
     let message='', monitor, source, recorder, clock, active=false, feedback, ownsAudio, context;
-    let spoke=false,live,signal,stopCues;
+    let spoke=false,live,signal,stopCues,onDisabled;
     const rows=new Map(),sets=new Map();
     const track=()=>stream?.getVideoTracks()[0];
     const instructions={
@@ -291,15 +297,17 @@
         dialog.classList.add('camera-error');
         start.disabled=false;
         start.textContent='Попробовать снова';
-        start.onclick=()=>{ cancel(); setup(buttonText,run,ids,probe); };
+        start.onclick=()=>{ cancel(true); setup(buttonText,run,ids,probe,circuitSound); };
         tell('error','Камера недоступна',reason || 'Проверь доступ к камере и попробуй снова.');
       } else {
         monitor.replaceChildren('Камера выключена');
         monitor.disabled=true;
+        onDisabled?.();
       }
     }
-    function cancel() {
+    function cancel(keepAudio=false) {
       dispose();
+      if (keepAudio!==true) circuitSound?.onRelease();
       window.removeEventListener('hashchange',leave);
       dialog.onclose=null;
       dialog.close();
@@ -346,6 +354,10 @@
       watchdogStart();
       const {t,w,h}=frame;
       if (frame.lift && !setting) {
+        if (circuitSound) {
+          if (recorder.add(t,data.points,w,h)) source.update(recorder.live());
+          return;
+        }
         recorder.add(t,data.points,w,h);
         if (probe) {
           draw(data.points,w,h);
@@ -363,9 +375,19 @@
       }
       if (setting && fullBody) {
         draw(data.points,w,h);
-        if (profile) return;
+        if (profile && !circuitSound) return;
+        if (circuitSound && t-lastFrame>.55) {
+          framedAt=profile=undefined;
+          start.disabled=true;
+        }
+        lastFrame=t;
         if (!lifts.fits(data.points,w,h)) {
           framedAt=undefined;
+          if (circuitSound) {
+            profile=null;
+            start.disabled=true;
+            start.textContent='Ждём полный рост';
+          }
           const key=data.multiple?'multiple':'body';
           return tell(key,...instructions[key]);
         }
@@ -377,6 +399,14 @@
           return tell('frame',...instructions.frame);
         }
         profile={};
+        if (circuitSound) {
+          const seconds=Math.ceil(3.6-(t-framedAt));
+          if (seconds<=0) return launch();
+          tell('auto'+seconds,'Разминка через '+seconds+' с','Камера видит тебя. Оставайся в кадре.');
+          start.textContent=buttonText;
+          start.disabled=false;
+          return;
+        }
         if (probe) {
           instruction.textContent=probe.exercise;
           const prepare=lifts.kind(ids[0])==='press'?
@@ -461,7 +491,7 @@
       }
     }
 
-    function attach(player,audio) {
+    function attach(player,audio,disabled) {
       if (closed) return;
       monitor=document.createElement('button');
       monitor.type='button';
@@ -469,6 +499,11 @@
       video.hidden=true;
       monitor.append(video,'Выключить камеру');
       monitor.onclick=()=>fail();
+      if (circuitSound) {
+        onDisabled=disabled;
+        player.querySelector('.bell-options').before(monitor);
+        return;
+      }
       const host=player.querySelector('.player-voice-options') || player.querySelector('.player-controls');
       if (weighted && !player.querySelector('.player-voice-options')) {
         host.querySelector('.trial-options,.check-stop').before(monitor);
@@ -504,7 +539,8 @@
       if (closed) return;
       if (source!==phase) {
         source=phase;
-        if (lifts.kind(phase.id)) {
+        if (circuitSound) recorder=phase.circuit;
+        else if (lifts.kind(phase.id)) {
           recorder=lifts.round(phase);
           sets.delete(phase.id+'/'+phase.set);
         } else {
@@ -665,7 +701,7 @@
     }
 
     dialog.querySelector('[data-cancel]').onclick=cancel;
-    if (!probe) dialog.querySelector('[data-skip]').onclick=()=>{cancel();run();};
+    if (!probe) dialog.querySelector('[data-skip]').onclick=()=>{cancel(true);run();};
     dialog.oncancel=e=>{e.preventDefault();cancel();};
     dialog.onclose=()=>{if (setting || probe) cancel();};
     start.onclick=launch;

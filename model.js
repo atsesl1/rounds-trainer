@@ -665,13 +665,18 @@
         !Number.isInteger(r.effort) || r.effort<1 || r.effort>10 || !['clean','uneven','lost'].includes(r.quality) ||
         typeof r.limiter!=='string' || !Object.hasOwn(bellLimiters,r.limiter) ||
         !Array.isArray(r.splits) || r.splits.length>t.rows.length) return false;
+    // A detected switch ends a time split even if a rep was missed.
+    // Only the confirmed volume counts. Old, fully manual laps omit it.
+    if (r.roundReps!==undefined && (!Array.isArray(r.roundReps) || r.roundReps.length!==r.splits.length)) return false;
     let reps=0, start=0;
     for (const [i,end] of r.splits.entries()) {
       if (!Number.isInteger(end) || end<=start || end>r.ms) return false;
-      reps+=t.sizes[i];
+      const actual=r.roundReps===undefined?t.sizes[i]:r.roundReps[i];
+      if (!Number.isInteger(actual) || actual<0 || actual>t.sizes[i]) return false;
+      reps+=actual;
       start=end+bellRest(t,r.splits.slice(0,i+1));
     }
-    if (r.splits.length===t.rows.length) return r.reps===t.total && r.ms===start;
+    if (r.splits.length===t.rows.length) return r.reps===reps && r.ms===start;
     return r.reps>=reps && r.reps<reps+t.sizes[r.splits.length] && (r.reps===reps || r.ms>start);
   }
 
@@ -2163,5 +2168,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {bellTask, bellRest, bellLoad, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {spokenCount, bellTask, bellRest, bellLoad, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();
