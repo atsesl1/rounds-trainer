@@ -646,6 +646,11 @@
     return {...def,id,level,rows,sides,sizes,total:sizes.reduce((a,b)=>a+b),limit:def.limit||1200};
   }
 
+  function bellProbe() {
+    const task=bellTask(globalThis.RoundsCatalog.benchmark);
+    return {...task,probe:true,rows:[task.rows[0]],sizes:[task.sizes[0]],total:task.sizes[0],rest:0};
+  }
+
   function bellRest(task,splits) {
     if (!splits.length || splits.length===task.rows.length) return 0;
     if (task.rest!=='match') return (task.rest||0)*1000;
@@ -2168,5 +2173,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {spokenCount, bellTask, bellRest, bellLoad, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellLoad, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

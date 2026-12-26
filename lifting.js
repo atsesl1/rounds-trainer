@@ -328,7 +328,8 @@
     const targets=task.rows[lap], ids=task.moves;
     const counts=task.sides.map(n=>Array(n).fill(0));
     const review=new Set();
-    let move=0,side=0,current,ahead,last,missing,unseen=false,raised,canSkip=false,nextLap;
+    const changes=task.probe?[]:null;
+    let move=0,side=0,current,ahead,last,missing,unseen=false,raised,canSkip=false,nextLap,firstLoss;
     const done=()=>move===ids.length;
     const both=()=>task.sides[move]===2 && ids[move]!=='bird-dog';
     const changeArm=()=>both() && side===0;
@@ -341,7 +342,8 @@
       else if (move+1<ids.length) ahead=excursion(ids[move+1],0);
       else ahead=!task.rest && lap+1<task.rows.length?excursion(ids[0],0):null;
     }
-    function advance() {
+    function advance(via='count') {
+      changes?.push({move,side,at:last,via});
       if (changeArm()) side=1;
       else {move++;side=0;}
       prepare();
@@ -370,7 +372,10 @@
       const was=unseen;
       if (!g || !g.arm.arm || !g.limbs.some(m=>m.torso)) {
         missing ??= t;
-        if (t-missing>=1.5) unseen=true;
+        if (t-missing>=1.5) {
+          unseen=true;
+          firstLoss ??= missing;
+        }
         raised=undefined;
         current.add(t);
         ahead?.add(t);
@@ -385,7 +390,7 @@
           raised ??= t;
           if (t-raised>=2) {
             reset();
-            advance();
+            advance('gesture');
             return true;
           }
         }
@@ -403,7 +408,7 @@
       }
       const following=ahead?.add(t,g);
       if (following) {
-        advance();
+        advance('movement');
         if (done()) nextLap=following.start;
         else credit(following);
         return true;
@@ -412,7 +417,8 @@
     }
     prepare();
     if (carry) credit({side:0});
-    return {add,reset,live:()=>({move,side,done:done(),unseen,nextLap,review:[...review],counts:counts.map(c=>[...c])})};
+    return {add,reset,live:()=>({move,side,done:done(),unseen,nextLap,review:[...review],counts:counts.map(c=>[...c]),
+      ...(changes && {changes:[...changes],firstLoss})})};
   }
 
 

@@ -890,11 +890,11 @@
   }
 
   // Manual taps and observed laps share one stopwatch, including all rests.
-  function bellWorkout(plan,sound,onResult,camera) {
+  function bellWorkout(task,sound,onResult,camera) {
     if (document.querySelector('.workout-player[open]')) return camera?.close();
-    const task=RoundsModel.bellTask(plan.routine,plan.bell.level);
+    const probe=task.probe===true;
     const items=new Map([...RoundsCatalog.items,...RoundsCatalog.bellItems].map(i=>[i.id,i]));
-    const {dialog,position,label,time,title,hint,technique}=checkDialog(plan.title,`
+    const {dialog,position,label,time,title,hint,technique}=checkDialog(probe?'Пробный круг · '+task.name:task.name,`
       <div class="bell-board"></div>
       <div class="player-actions"><button type="button" class="player-primary" autofocus></button></div>
       <div class="bell-options">
@@ -918,7 +918,7 @@
     const lock=RoundsPlayback.screenLock(()=>{});
     const speech=RoundsVoice.create();
     const warm=RoundsModel.testProtocol.warmup;
-    let start=Date.now()+300000, stage='', last=-1, timer, demo, result;
+    let start=Date.now()+(probe?10000:300000), stage='', last=-1, timer, demo, result;
     let nodes=[],utterance=0;
     const elapsed=()=>Math.min(limit,Date.now()-start);
     const remaining=()=>Math.max(0,(splits.at(-1)||0)+RoundsModel.bellRest(task,splits)-elapsed());
@@ -1064,8 +1064,9 @@
         announce(['bell:lost'],'Тебя не видно. Проверь, что ты в кадре.');
       }
     }
-    function manual() {
+    function manual(reason) {
       if (result || !dialog.open) return;
+      if (probe) return finish(Math.max(0,elapsed()),reason || 'Камера отключилась. Проверь доступ и повтори пробу.');
       if (stage==='work') {
         delete dialog.dataset.counting;
         label.textContent='Работа';
@@ -1096,10 +1097,10 @@
       action.hidden=ready || resting || !!counting;
       action.disabled=false;
       stop.hidden=!!result;
-      stop.textContent=warming || ready?'Выйти':'Закончить раньше';
+      if (!probe) stop.textContent=warming || ready?'Выйти':'Закончить раньше';
       time.setAttribute('aria-label',working?'Общее время с паузами':'Осталось времени');
       title.hidden=working && !counting || resting;
-      position.textContent=plan.title;
+      position.textContent=task.name;
       if (warming) {
         const item=items.get(warm[Number(next.at(-1))].id);
         label.textContent='Разминка';
@@ -1110,14 +1111,14 @@
         announce(['warmup','name:'+item.id],'Разминка. '+item.name);
       } else if (ready) {
         label.textContent='Готовься';
-        title.textContent='Круг 1 из '+task.rows.length;
+        title.textContent=probe?'Пробный круг':'Круг 1 из '+task.rows.length;
         hint.textContent=auto()?'Для перехода жестом поставь гири на пол и подними обе руки на 2 секунды.':'Начни по сигналу. Паузы входят во время.';
         list(0,false);
         if (auto()) announce(['bell:gesture'],hint.textContent,5);
         else announce(['bell:ready'],'Поставь гири рядом. Приготовься.');
       } else if (working || resting) {
         label.textContent=working?'Работа':'Отдых';
-        position.textContent=(working?'Круг ':'Дальше · круг ')+(i+1)+' из '+task.rows.length;
+        position.textContent=probe?'Пробный круг':(working?'Круг ':'Дальше · круг ')+(i+1)+' из '+task.rows.length;
         if (working) hint.textContent='Лимит '+clock(task.limit)+' · нажми на движение для показа';
         list(i,working && !counting);
         action.textContent=i===task.rows.length-1?'Закончить последний круг':'Круг '+(i+1)+' готов';
@@ -1132,6 +1133,14 @@
           const rest=RoundsModel.bellRest(task,splits)/1000;
           announce(rest===60 || rest===45?['rest','time:'+rest]:['rest'],'Отдых. '+Math.ceil(rest)+' секунд.');
         }
+      } else if (probe) {
+        clearInterval(timer);
+        label.textContent='Стоп';
+        title.textContent='Проба завершена';
+        time.hidden=action.hidden=true;
+        hint.textContent='Камера выключена';
+        sound.onPhase();
+        timer=setTimeout(()=>dialog.close('result'),650);
       } else {
         const full=i===task.rows.length;
         const end=next==='end';
@@ -1153,9 +1162,13 @@
         }
       }
     }
-    function finish(ms) {
+    function finish(ms,reason) {
       camera?.close();
       result={ms,splits:[...splits],...(laps.length?{laps}:{})};
+      if (probe) {
+        result.reason=reason || (ms===limit?'Время пробы вышло.':!splits.length?'Проба завершена раньше.':'');
+        return enter('end');
+      }
       enter('cool');
       tick();
     }
@@ -1198,6 +1211,7 @@
       if (result) return dialog.close('result');
       if (elapsed()<0) return dialog.close();
       const end=elapsed();
+      if (probe) return finish(end);
       if (confirm('Завершить работу и записать выполненную часть?')) finish(Math.max(1,end));
       else tick();
     }
@@ -1235,17 +1249,20 @@
     };
     voice.checked=voiceEnabled;
     voice.onchange=()=>{
-      voiceEnabled=voice.checked;
-      try { localStorage.setItem(voiceKey,voiceEnabled?'on':'off'); } catch {}
+      if (!probe) {
+        voiceEnabled=voice.checked;
+        try { localStorage.setItem(voiceKey,voiceEnabled?'on':'off'); } catch {}
+      }
       quiet();
-      if (voiceEnabled) sound.onGesture(false).then(()=>{
-        if (!dialog.open) return;
+      if (voice.checked) sound.onGesture(false).then(()=>{
+        if (!dialog.open || (probe && result)) return;
         if (auto() && stage==='work') cue(splits.length,laps[splits.length],false);
         else {stage='';tick();}
       });
     };
     window.addEventListener('hashchange',interrupt);
     document.addEventListener('visibilitychange',resume);
+    if (probe) stop.textContent='Завершить пробу';
     camera?.attach(dialog,sound.context,manual);
     dialog.showModal();
     lock.setActive(true);

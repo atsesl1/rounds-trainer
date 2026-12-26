@@ -511,6 +511,24 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .probe-clips p { font-size: .9375rem; font-weight: 600 }
 .probe-actions { display: grid; gap: 4px }
 .probe-actions .button { border-color: var(--muted) }
+.probe-lap { font-variant-numeric: tabular-nums }
+.probe-lap h2 { margin-bottom: 12px }
+.probe-move {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px 12px;
+  align-items: center; padding-block: 12px; border-top: 1px solid var(--line);
+}
+.probe-move > strong { font-size: 1.125rem }
+.probe-move .dose:not(:empty) { margin-top: 3px }
+.probe-move .field { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.probe-move .field input { width: 5rem; text-align: center; font-size: 1.125rem; font-variant-numeric: tabular-nums }
+.probe-move [role=status] { grid-column: 1 / -1; color: var(--ink); margin: 0 }
+.probe-move [role=status]:empty { position: absolute }
+.probe-move .field:has([aria-invalid=true]) + [role=status] { color: #972b25 }
+.probe-lap .choice { margin-top: 8px }
+@media (max-width: 22rem) {
+  .probe-nav { column-gap: 8px }
+  .probe-move { grid-template-columns: minmax(0,1fr); gap: 4px }
+}
 .probe form[hidden] ~ .probe-actions .button { color: white; background: var(--accent); border-color: var(--accent) }
 @media (max-height:680px) {
   .probe { gap: 10px }

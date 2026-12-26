@@ -183,6 +183,8 @@
 
   function setup(buttonText,run,ids=[],probe,circuitSound) {
     if (document.querySelector('.workout-player[open]')) return;
+    // Circuit checks use the workout player after framing. Other probes stay in this dialog.
+    const inlineProbe=probe && !circuitSound;
     const weighted=!!circuitSound || ids.some(id=>lifts.kind(id));
     const punches=!weighted || ids.includes('shadow-boxing');
     let fullBody=weighted, framedAt, lastFrame;
@@ -210,8 +212,8 @@
         (ids.some(id=>['bird-dog','pushup','step-burpee'].includes(id))?' и для упражнений на полу. На полу повернись боком к камере.':'.');
     }
     if (probe) {
-      dialog.querySelector('h2').textContent=weighted?'Пробный подход':'Пробный раунд';
-      if (weighted) instruction.textContent='Встань без веса в полный рост. Оставь место над головой и под стопами.';
+      dialog.querySelector('h2').textContent=circuitSound?'Пробный круг':weighted?'Пробный подход':'Пробный раунд';
+      if (weighted && !circuitSound) instruction.textContent='Встань без веса в полный рост. Оставь место над головой и под стопами.';
       dialog.querySelector('[data-skip]').hidden=true;
     }
     const video=dialog.querySelector('video'),view=dialog.querySelector('.camera-view');
@@ -287,7 +289,7 @@
     }
     function fail(reason) {
       if (closed) return;
-      if (probe) setting=true;
+      if (inlineProbe) setting=true;
       dispose();
       if (setting) {
         delete dialog.dataset.probe;
@@ -302,7 +304,7 @@
       } else {
         monitor.replaceChildren('Камера выключена');
         monitor.disabled=true;
-        onDisabled?.();
+        onDisabled?.(reason);
       }
     }
     function cancel(keepAudio=false) {
@@ -314,8 +316,8 @@
       dialog.remove();
     }
     function leave() {
-      if (setting || probe) cancel();
-      else fail();
+      if (setting || inlineProbe) cancel();
+      else fail(probe?'Проба прервалась. Оставь экран открытым и повтори круг.':undefined);
     }
     function hide() { if (document.hidden) leave(); }
     function watchdogStart() {
@@ -402,7 +404,7 @@
         if (circuitSound) {
           const seconds=Math.ceil(3.6-(t-framedAt));
           if (seconds<=0) return launch();
-          tell('auto'+seconds,'Разминка через '+seconds+' с','Камера видит тебя. Оставайся в кадре.');
+          tell('auto'+seconds,(probe?'Подготовка':'Разминка')+' через '+seconds+' с','Камера видит тебя. Оставайся в кадре.');
           start.textContent=buttonText;
           start.disabled=false;
           return;
@@ -462,7 +464,7 @@
         stream=media;
         // Start the compact voice download alongside the pose model, before
         // a user who is already warm can complete the first short set.
-        if (weighted && !punches && !probe) RoundsTrack.preload(true).catch(()=>{});
+        if (weighted && !punches && !inlineProbe) RoundsTrack.preload(true).catch(()=>{});
         if (probe?.coaching) RoundsTrack.preload().catch(()=>{});
         // A slow first download must not consume the time spent granting access.
         clearTimeout(timer);
@@ -493,10 +495,17 @@
 
     function attach(player,audio,disabled) {
       if (closed) return;
+      video.hidden=true;
+      if (probe && circuitSound) {
+        onDisabled=disabled;
+        monitor=player.querySelector('.bell-stop');
+        monitor.classList.add('camera-monitor');
+        monitor.prepend(video);
+        return;
+      }
       monitor=document.createElement('button');
       monitor.type='button';
       monitor.className='text-btn camera-monitor';
-      video.hidden=true;
       monitor.append(video,'Выключить камеру');
       monitor.onclick=()=>fail();
       if (circuitSound) {
@@ -686,7 +695,7 @@
     }
     function launch() {
       if (!profile || closed) return;
-      if (probe) return practice();
+      if (inlineProbe) return practice();
       setting=false;
       lock.close();
       pause();
@@ -703,7 +712,7 @@
     dialog.querySelector('[data-cancel]').onclick=cancel;
     if (!probe) dialog.querySelector('[data-skip]').onclick=()=>{cancel(true);run();};
     dialog.oncancel=e=>{e.preventDefault();cancel();};
-    dialog.onclose=()=>{if (setting || probe) cancel();};
+    dialog.onclose=()=>{if (setting || inlineProbe) cancel();};
     start.onclick=launch;
     document.addEventListener('visibilitychange',hide);
     window.addEventListener('pagehide',leave);
