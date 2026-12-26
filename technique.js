@@ -5,7 +5,7 @@
   function create(host, item, phaseTime) {
     const base = './technique/' + encodeURIComponent(item.id);
     const boxing = item.id === 'shadow-boxing';
-    const lift = item.group === 'strength' && RoundsCatalog.strengthSteps?.[item.id];
+    const lift = item.steps || item.group === 'strength' && RoundsCatalog.strengthSteps?.[item.id];
     const sequence = lift ? lift.map(([seconds,word])=>[Math.round(seconds*30),word]) : RoundsCatalog.drillSteps?.[item.id];
     const practice = (boxing || !!sequence) && (host.classList.contains('clip') || host.classList.contains('plan-technique'));
     host.innerHTML = '<button type="button" class="technique-frame"><video muted playsinline preload="none" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>'
@@ -60,7 +60,7 @@
             stopped = true;
             video.pause();
             // Seek inside the selected frame, away from rounding at its edge.
-            const stepStart = lift && video.duration>item.secondsPerRep*1.5 && video.currentTime>=item.secondsPerRep ? cycle : 0;
+            const stepStart = lift && video.duration*30>cycle*1.5 && video.currentTime*30>=cycle ? cycle : 0;
             video.currentTime = (stepStart + frames[i] + .5)/30;
             markStep(video.currentTime);
             label('Смотреть дальше', 'Продолжить');

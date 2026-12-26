@@ -278,5 +278,5 @@
     return {play,round};
   }
 
-  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice};
+  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice, clipsFor};
 })();

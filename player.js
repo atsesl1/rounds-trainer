@@ -889,6 +889,248 @@
     timer=setInterval(tick,100);
   }
 
+  // A lap is real work acknowledged by the athlete. Only warm-up, rests and
+  // cool-down advance automatically. The main clock never stops between taps.
+  function bellWorkout(plan,sound,onResult) {
+    if (document.querySelector('.workout-player[open]')) return;
+    const task=RoundsModel.bellTask(plan.routine,plan.bell.level);
+    const items=new Map([...RoundsCatalog.items,...RoundsCatalog.bellItems].map(i=>[i.id,i]));
+    const {dialog,position,label,time,title,hint,technique}=checkDialog(plan.title,`
+      <div class="bell-board"></div>
+      <div class="player-actions"><button type="button" class="player-primary" autofocus></button></div>
+      <div class="bell-options">
+        <label class="player-voice-label"><input type="checkbox" class="player-voice">Голос</label>
+        <button type="button" class="text-btn bell-undo" hidden>Отменить круг</button>
+        <button type="button" class="text-btn bell-stop">Выйти</button>
+      </div>
+      <p class="bell-audio" role="status" hidden></p>`);
+    dialog.classList.add('bell-player');
+    const board=dialog.querySelector('.bell-board'),action=dialog.querySelector('.player-primary');
+    const stop=dialog.querySelector('.bell-stop'),undo=dialog.querySelector('.bell-undo');
+    const voice=dialog.querySelector('.player-voice'), audioNote=dialog.querySelector('.bell-audio');
+    const splits=[], limit=task.limit*1000;
+    const lock=RoundsPlayback.screenLock(()=>{});
+    const speech=RoundsVoice.create();
+    const warm=RoundsModel.testProtocol.warmup;
+    let start=Date.now()+300000, stage='', last=-1, timer, demo, result;
+    let nodes=[],utterance=0;
+    const elapsed=()=>Math.min(limit,Date.now()-start);
+    const remaining=()=>Math.max(0,(splits.at(-1)||0)+RoundsModel.bellRest(task,splits)-elapsed());
+    function quiet() {
+      utterance++;
+      for (const n of nodes) n.stop();
+      nodes=[];
+      speech.stop();
+    }
+    function announce(keys,text,seconds=12) {
+      quiet();
+      if (!voice.checked || document.hidden) return;
+      const owner=utterance, expires=Date.now()+seconds*1000;
+      const fallback=()=>{
+        if (owner!==utterance || Date.now()>=expires || document.hidden) return;
+        if (speech.supported) speech.speak(text,expires);
+        else {
+          audioNote.hidden=false;
+          audioNote.textContent='Голос недоступен. Следи за командами на экране.';
+        }
+      };
+      if (!sound.context || sound.context.state!=='running') return fallback();
+      const ctx=sound.context;
+      RoundsTrack.clipsFor(ctx,[...new Set(keys)]).then(say=>{
+        if (owner!==utterance || Date.now()>=expires || document.hidden) return;
+        let at=ctx.currentTime+.06;
+        for (const key of keys) {
+          if (at-ctx.currentTime+say.duration(key)>seconds) break;
+          nodes.push(say(key,at));
+          at+=say.duration(key)+.12;
+        }
+      }).catch(fallback);
+    }
+    function film(item) {
+      demo?.close();
+      technique.hidden=!item;
+      demo=item && RoundsTechnique.create(technique,item);
+      if (demo && !matchMedia('(prefers-reduced-motion: reduce)').matches) demo.play();
+    }
+    function list(index,read) {
+      const row=task.rows[index], keys=[index?'bell:work':'bell:start','circuit:'+(index+1)], words=['Круг '+(index+1)];
+      board.replaceChildren();
+      for (const [j,id] of task.moves.entries()) {
+        const item=items.get(id), n=row[j], step=id.endsWith('-march');
+        const line=document.createElement('button'), number=document.createElement('strong');
+        line.type='button';
+        number.textContent=(task.sides[j]===2?n+' + '+n:n)+(step?' ш.':'');
+        const name=document.createElement('span');
+        name.textContent=item.name;
+        const load=document.createElement('small');
+        load.textContent=item.load+(item.side?(id==='bird-dog'?' · чередуй':' · справа, слева'):'');
+        name.append(load);
+        line.append(number,name);
+        line.setAttribute('aria-expanded','false');
+        line.onclick=()=>{
+          const open=line.getAttribute('aria-expanded')!=='true';
+          for (const b of board.children) b.setAttribute('aria-expanded',String(open && b===line));
+          film(open?item:null);
+          if (open) technique.scrollIntoView({block:'nearest'});
+        };
+        board.append(line);
+        keys.push('name:'+id,(step?'steps:':'reps:')+n);
+        words.push(item.name+', '+n+(step?' шагов':' повторов'));
+        if (item.side) {
+          keys.push(id==='bird-dog'?'bell:alternate':'bell:side');
+          words.push(id==='bird-dog'?'Чередуй стороны':'На каждую сторону. Сначала справа, потом слева');
+        }
+      }
+      if (read) announce(keys,words.join('. '),25);
+    }
+    function enter(next) {
+      if (stage===next) return;
+      stage=next;
+      last=-1;
+      quiet();
+      film(null);
+      dialog.scrollTop=0;
+      const warming=next.startsWith('warm'), working=next==='work', resting=next==='rest', ready=next==='ready';
+      dialog.dataset.stage=warming?'warmup':(result?'rest':stage);
+      hint.setAttribute('aria-live',resting?'off':'polite');
+      undo.hidden=!resting;
+      const i=splits.length;
+      board.hidden=!(working || resting || ready);
+      action.hidden=ready || resting;
+      action.disabled=false;
+      stop.hidden=!!result;
+      stop.textContent=warming || ready?'Выйти':'Закончить раньше';
+      time.setAttribute('aria-label',working?'Общее время с паузами':'Осталось времени');
+      title.hidden=working || resting;
+      position.textContent=plan.title;
+      if (warming) {
+        const item=items.get(warm[Number(next.at(-1))].id);
+        label.textContent='Разминка';
+        title.textContent=item.name;
+        hint.textContent='До старта · разминка входит в полчаса';
+        action.textContent='Я уже размялся';
+        film(item);
+        announce(['warmup','name:'+item.id],'Разминка. '+item.name);
+      } else if (ready) {
+        label.textContent='Готовься';
+        title.textContent='Круг 1 из '+task.rows.length;
+        hint.textContent='Начни по сигналу. Паузы входят во время.';
+        list(0,false);
+        announce(['bell:ready'],'Поставь гири рядом. Приготовься.');
+      } else if (working || resting) {
+        label.textContent=working?'Работа':'Отдых';
+        position.textContent=(working?'Круг ':'Дальше · круг ')+(i+1)+' из '+task.rows.length;
+        if (working) hint.textContent='Лимит '+clock(task.limit)+' · нажми на движение для показа';
+        list(i,working);
+        action.textContent=i===task.rows.length-1?'Закончить последний круг':'Круг '+(i+1)+' готов';
+        sound.onPhase({kind:next});
+        if (resting) {
+          const rest=RoundsModel.bellRest(task,splits)/1000;
+          announce(rest===60 || rest===45?['rest','time:'+rest]:['rest'],'Отдых. '+Math.ceil(rest)+' секунд.');
+        }
+      } else {
+        const full=i===task.rows.length;
+        const end=next==='end';
+        label.textContent=end?'Готово':'Заминка';
+        title.textContent=full?'Все круги за '+clock(Math.ceil(result.ms/1000)):
+          (result.ms===limit?'Лимит времени':'Завершено раньше')+' · '+clock(Math.ceil(result.ms/1000));
+        hint.textContent=(end?'': 'Спокойный шаг, восстанови дыхание. ')+
+          (full?'Подтверди результат.':'Укажи повторы в последнем неполном круге.');
+        action.textContent='К результату';
+        if (!end) film(items.get('loose-march'));
+        sound.onPhase();
+        announce(end?['finish']:full?['bell:end']:result.ms===limit?['bell:limit','bell:cool']:['bell:cool'],title.textContent+'. '+hint.textContent);
+        if (end) { clearInterval(timer); lock.setActive(false); }
+      }
+    }
+    function finish(ms) {
+      result={ms,splits:[...splits]};
+      enter('cool');
+      tick();
+    }
+    function tick() {
+      if (!dialog.open || stage==='end') return;
+      const ms=elapsed();
+      let count;
+      if (result) {
+        count=Math.max(0,Math.ceil((start+result.ms+300000-Date.now())/1000));
+        if (!count) enter('end');
+      } else if (ms>=limit) return finish(limit);
+      else if (ms<0) {
+        enter(ms< -180000?'warm0':ms< -60000?'warm1':ms< -10000?'warm2':'ready');
+        count=Math.ceil(-ms/1000);
+      } else {
+        const wait=remaining();
+        enter(wait?'rest':'work');
+        count=wait?Math.ceil(wait/1000):Math.floor(ms/1000);
+        if (wait && count!==last) hint.textContent='Общее время · '+clock(Math.floor(ms/1000))+' из '+clock(task.limit);
+        action.disabled=ms-(splits.at(-1)||0)<1000;
+      }
+      if (count!==last) {
+        time.textContent=clock(count);
+        last=count;
+        if ((stage==='ready'||stage==='rest') && count>=1 && count<=5)
+          announce(['count:'+count],String(count),1);
+        if (stage==='work' && limit/1000-count<=5 && limit/1000-count>=1)
+          announce(['count:'+(limit/1000-count)],String(limit/1000-count),1);
+      }
+    }
+    function exit() {
+      if (result) return dialog.close('result');
+      if (elapsed()<0) return dialog.close();
+      const end=elapsed();
+      if (confirm('Завершить работу и записать выполненную часть?')) finish(Math.max(1,end));
+      else tick();
+    }
+    action.onclick=()=>{
+      if (result) return dialog.close('result');
+      if (stage.startsWith('warm')) {
+        start=Date.now()+10000;
+        return tick();
+      }
+      const ms=elapsed();
+      if (ms>=limit || stage!=='work' || remaining() || ms-(splits.at(-1)||0)<1000) return tick();
+      splits.push(ms);
+      if (splits.length===task.rows.length) return finish(ms);
+      stage='';
+      tick();
+    };
+    undo.onclick=()=>{
+      if (stage==='rest' && splits.length && elapsed()<limit) { splits.pop(); tick(); }
+    };
+    stop.onclick=exit;
+    dialog.oncancel=e=>{e.preventDefault();exit();};
+    const interrupt=()=>{ if (dialog.open) dialog.close(); };
+    const resume=()=>{ if (document.hidden) quiet(); else tick(); };
+    dialog.onclose=()=>{
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',resume);
+      window.removeEventListener('hashchange',interrupt);
+      quiet();speech.close();demo?.close();lock.close();
+      sound.onActive(false);
+      sound.onRelease();
+      dialog.remove();
+      if (dialog.returnValue==='result') onResult(result);
+    };
+    voice.checked=voiceEnabled;
+    voice.onchange=()=>{
+      voiceEnabled=voice.checked;
+      try { localStorage.setItem(voiceKey,voiceEnabled?'on':'off'); } catch {}
+      quiet();
+      if (voiceEnabled) sound.onGesture(false).then(()=>{stage='';tick();});
+    };
+    window.addEventListener('hashchange',interrupt);
+    document.addEventListener('visibilitychange',resume);
+    dialog.showModal();
+    lock.setActive(true);
+    sound.onActive(true);
+    sound.onGesture(false).then(ok=>{
+      if (!ok) {audioNote.hidden=false; audioNote.textContent='Сигнал недоступен. Следи за экраном.';}
+    });
+    timer=setInterval(tick,100);
+    tick();
+  }
+
   function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish,workout,camera}) {
     const {testProtocol:rules,liftTestSteps}=RoundsModel;
     const steps=liftTestSteps(ids);
@@ -1175,7 +1417,7 @@
     timer=setInterval(tick,150);
   }
 
-  globalThis.RoundsPlayer = {open, measure, testMaxima, prime(plan) {
+  globalThis.RoundsPlayer = {open, measure, testMaxima, bellWorkout, prime(plan) {
     if (globalThis.RoundsPlayback?.available) RoundsPlayback.prime(plan, voiceEnabled);
   }};
 })();

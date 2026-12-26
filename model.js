@@ -205,6 +205,7 @@
   }
 
   function easySession(h) {
+    if (h?.bell) return bellEasy(h);
     return h && !h.plan.reduced && h.fit!=='dislike' && !difficult(h) &&
       h.plan.blocks.every(b=>b.relax || b.id==='march' || b.id==='cross-march' ||
         easyResult(h,b.id));
@@ -561,7 +562,8 @@
         const group = routines.get(key);
         group.entries.push(h);
         const blocks = p.blocks.filter(b=>items.get(b.id)?.group!=='warmup');
-        if (blocks.length && blocks.every(b=>completed(h,b)) && !h.results.some(r=>r.quality==='uneven')) group.comfortable++;
+        if (h.bell ? !bellHard(h) && h.bell.quality==='clean' :
+          blocks.length && blocks.every(b=>completed(h,b)) && !h.results.some(r=>r.quality==='uneven')) group.comfortable++;
       }
       for (const b of p.blocks) {
         const item = items.get(b.id);
@@ -613,6 +615,165 @@
     return previous?.plan.blocks.some(b => b.circuit && !completed(previous, b)) ? 1 : 2;
   }
 
+  // Timed circuits are measured in real time. They never use estimated seconds
+  // per rep or feed single-set maxima. Level 3 is the published home dose.
+  const bellMode=s=>s?.books==='daily' && !!s.month && s.bellMode!=='classic';
+  const bellLimiters={none:'Остался запас',breath:'Дыхание',grip:'Хват',legs:'Ноги',arms:'Руки',trunk:'Корпус',other:'Другое'};
+  function bellTask(id,level=3) {
+    const {bellComplexes,benchmark}=globalThis.RoundsCatalog;
+    if (!Object.hasOwn(bellComplexes,id) || !Number.isInteger(level) || level<1 || level>5) return;
+    const def=bellComplexes[id], pick=(...values)=>values[level-1];
+    const rounds=(n,make)=>Array.from({length:n},(_,i)=>make(i,n-i));
+    let rows;
+    switch (id) {
+      case benchmark: rows=rounds(5,()=>[10,8,6]); break;
+      case 'minotaur': rows=rounds(pick(5,6,7,8,9),(_,n)=>Array(5).fill(n)); break;
+      case 'goblet': rows=rounds(pick(3,4,4,4,5),()=>Array(2).fill(pick(6,7,8,9,8))); break;
+      case 'eagle': rows=rounds(pick(3,4,5,5,6),()=>[pick(4,5,6,7,7),pick(12,16,20,22,22)]); break;
+      case 'humane': rows=rounds(pick(4,5,5,5,6),(_,n)=>[pick(8,12,15,18,18),n,n]); break;
+      case 'climb': rows=rounds(5,i=>[pick(4,8,10,12,14)+2*i,pick(5,6,8,9,10)]); break;
+      case 'core': rows=rounds(pick(4,5,6,6,7),()=>[pick(6,8,10,12,12),pick(2,3,3,4,4),pick(3,4,5,6,6),pick(2,2,3,3,3)]); break;
+      case 'sprint': rows=pick([14,10,6,4],[20,14,10,6],[24,18,12,6],[26,20,14,8],[28,22,16,10]).map(n=>[n,pick(2,3,4,4,5)]); break;
+      case 'target': {
+        const ladder=pick([1,2,3],[2,3,4],[2,3,5],[2,4,6],[3,5,7]);
+        rows=rounds(9,i=>[0,1,2].map(j=>Math.floor(i/3)===j ? ladder[i%3] : 1));
+        break;
+      }
+      case 'byob': rows=rounds(pick(3,4,5,5,6),()=>[pick(6,8,10,12,12),pick(4,5,6,7,7),pick(6,8,10,12,12)]); break;
+    }
+    const sides=def.moves.map(key=>['row','suitcase-march','bird-dog'].includes(key)?2:1);
+    const sizes=rows.map(row=>row.reduce((sum,n,j)=>sum+n*sides[j],0));
+    return {...def,id,level,rows,sides,sizes,total:sizes.reduce((a,b)=>a+b),limit:def.limit||1200};
+  }
+
+  function bellRest(task,splits) {
+    if (!splits.length || splits.length===task.rows.length) return 0;
+    if (task.rest!=='match') return (task.rest||0)*1000;
+    // Moving Target pairs each work interval with a rest of the same length.
+    let start=0;
+    for (const end of splits) start=end+(end-start);
+    return start-splits.at(-1);
+  }
+
+  function validBell(h) {
+    const p=h.plan, r=h.bell;
+    if (!p?.bell || !r || p.kind!=='strength' || !p.daily || !p.month || !p.number ||
+        p.blocks.length || p.measuredLift || p.bell.version!==1 || typeof p.routine!=='string') return false;
+    const t=bellTask(p.routine,p.bell.level);
+    if (!t || p.seconds!==600+t.limit || (t.id===RoundsCatalog.benchmark && (p.bell.level!==3 || p.reduced)) ||
+        !Number.isInteger(r.ms) || r.ms<1 || r.ms>t.limit*1000 || !Number.isInteger(r.reps) || r.reps<1 || r.reps>t.total ||
+        !Number.isInteger(r.effort) || r.effort<1 || r.effort>10 || !['clean','uneven','lost'].includes(r.quality) ||
+        typeof r.limiter!=='string' || !Object.hasOwn(bellLimiters,r.limiter) ||
+        !Array.isArray(r.splits) || r.splits.length>t.rows.length) return false;
+    let reps=0, start=0;
+    for (const [i,end] of r.splits.entries()) {
+      if (!Number.isInteger(end) || end<=start || end>r.ms) return false;
+      reps+=t.sizes[i];
+      start=end+bellRest(t,r.splits.slice(0,i+1));
+    }
+    if (r.splits.length===t.rows.length) return r.reps===t.total && r.ms===start;
+    return r.reps>=reps && r.reps<reps+t.sizes[r.splits.length] && (r.reps===reps || r.ms>start);
+  }
+
+  const bellHard=h=>h.bell.effort>=8 || h.bell.quality==='lost' || h.fit==='lighter' ||
+    h.bell.reps<bellTask(h.plan.routine,h.plan.bell.level).total;
+  const bellEasy=h=>!h.plan.reduced && !bellHard(h) && h.bell.effort<=6 && h.bell.quality==='clean' && h.fit!=='dislike';
+  const benchmarkDay=h=>h.plan?.routine===RoundsCatalog.benchmark && h.bell;
+
+  // Reserve at the cap is a dosing rule for this app, not an athletic norm.
+  // Never trade worse form or higher effort for a faster clock.
+  function bellLoad(history) {
+    let level=2, previous, streak=0, raised=false;
+    let why='До первого замера начинаем с сокращённого объёма.';
+    for (const h of history) {
+      const r=h.bell;
+      if (!r) continue;
+      if (benchmarkDay(h)) {
+        const before=previous?.bell;
+        if (bellHard(h)) {
+          level=r.quality==='lost' || r.effort>=9 || r.reps<120 ? 1 : previous ? Math.max(1,Math.min(2,level-1)) : 2;
+          why=r.reps<150?'Замер неполный. Уменьшили объём.':'Замер дался тяжело. Уменьшили объём.';
+        } else if (r.quality!=='clean' || h.fit==='dislike') {
+          level=Math.min(level,2);
+          why='Сначала закрепи технику на меньшем объёме.';
+        } else if (before?.reps===150 && before.quality==='clean' && before.effort<8 && previous.fit!=='lighter') {
+          if (r.effort<=before.effort && (r.ms<=before.ms*.97 || r.ms<=before.ms && r.effort<before.effort)) {
+            if (level<5) level++;
+            why=level===5?'Замер улучшился. Верхняя ступень для этого веса.':'Замер улучшился без роста усилия. Прибавили одну ступень.';
+          } else if (r.ms>before.ms*1.1 && r.effort>before.effort) {
+            level=Math.max(1,level-1);
+            why='Понадобилось больше времени и сил. Снизили объём.';
+          } else why='Сохраняем объём. Для прибавки пройди замер с тем же усилием на 3% быстрее или легче за то же время.';
+        } else {
+          level=r.ms<=960000 && r.effort<=5 ? 4 : r.ms<=1080000 ? 3 : 2;
+          why=level===4?'В замере осталось не меньше 4 минут при небольшом усилии. Увеличили объём.':
+            level===3?'В замере ты прошёл пять кругов ровно с запасом не меньше двух минут. Берём полный объём.':
+            'В замере до лимита осталось меньше двух минут. Начни с сокращённого объёма.';
+        }
+        previous=h;
+        raised=false;
+        streak=0;
+      } else if (bellHard(h)) {
+        level=Math.max(1,level-1);
+        why='Последний комплекс дался тяжело или остался незавершённым. Уменьшили объём.';
+        streak=0;
+      } else if (previous && !raised && bellEasy(h) && level===h.plan.bell.level) {
+        if (++streak===2 && level<5) {
+          level++;
+          raised=true;
+          why='Два комплекса подряд прошли легко и с чистой техникой. Добавили одну ступень до следующего замера.';
+        }
+      } else streak=0;
+    }
+    return {level,why,previous};
+  }
+
+  function bellQueue(state,history,projected) {
+    const {benchmark,bellComplexes}=globalThis.RoundsCatalog;
+    const all=Object.keys(bellComplexes).filter(k=>k!==benchmark);
+    const goal=goalOf(state);
+    const order=goal==='strength'?['minotaur','eagle','goblet','target','core','byob','climb','humane','sprint']:
+      goal==='endurance'?['minotaur','climb','byob','humane','sprint','core','eagle','goblet','target']:all;
+    const actual=history.filter(h=>h.bell);
+    const work=actual.filter(h=>!benchmarkDay(h));
+    let next=actual.findLast(benchmarkDay)?.date, index=work.length, last=work.at(-1)?.plan.routine;
+    for (const d of projected || []) if (!d.done && d.kind==='strength') {
+      if (d.id===benchmark) next=d.date;
+      else if (all.includes(d.id)) { index++; last=d.id; }
+    }
+    return (date,due,number)=>{
+      const choice=state.bellChoice;
+      const selected=choice?.date===date && typeof choice.id==='string' && Object.hasOwn(bellComplexes,choice.id) && choice.id;
+      const ready=(!next || date>=addDays(next,14)) && ordinal(date)-ordinal(due)<7 &&
+        !(number===1 && difficult(history.at(-1))) && !(number<=2 && difficult(history.findLast(h=>h.kind==='strength'))) &&
+        !recoveryLoad(history,date);
+      if (ready && (!selected || selected===benchmark)) {
+        next=date;
+        return benchmark;
+      }
+      let id=selected && selected!==benchmark ? selected : order[index%order.length];
+      if (!selected && last===id) id=order[(index+1)%order.length];
+      index++;
+      last=id;
+      return id;
+    };
+  }
+
+  function bellPlan(day,state,past,month) {
+    const control=day.id===RoundsCatalog.benchmark, load=bellLoad(past);
+    const ahead=day.number-month.done, gap=ordinal(day.date)-ordinal(day.due)>=7;
+    const fatigue=recoveryLoad(past,day.date);
+    const reduced=!control && !!(gap || fatigue || ahead===1 && difficult(past.at(-1)) ||
+      ahead<=2 && difficult(past.findLast(h=>h.kind==='strength')));
+    const level=control ? 3 : reduced ? (fatigue?.soft ? Math.max(1,load.level-1) : 1) : load.level;
+    const task=bellTask(day.id,level);
+    const why=control ? (load.previous?'Повторный замер. Сохрани те же гири, порядок и амплитуду.':'Первый замер задаст нагрузку для девяти комплексов. Максимумы заполнять не нужно.') :
+      reduced ? (gap?'После перерыва начни с меньшего объёма.':'Учитываем усталость. Сегодня облегчённый комплекс, без прибавки.') : load.why;
+    return {date:day.date,daily:true,month:state.month,number:day.number,kind:'strength',goal:goalOf(state),
+      title:task.name,routine:day.id,bell:{version:1,level},blocks:[],seconds:task.limit+600,minutes:task.limit/60+10,
+      transition:0,nextStrength:addDays(day.date,2),reduced,restart:gap,why};
+  }
+
   function monthIds(state,asOf=todayKey()) {
     const {routines, monthBells, boxing} = globalThis.RoundsCatalog;
     const templates = [...boxing,...routines.filter(r=>monthBells.includes(r.id))];
@@ -639,7 +800,7 @@
   // Starting or upgrading a program never replaces today's saved workout.
   function startMonth(s, asOf = todayKey()) {
     const free = s.history.some(h=>h.date===asOf) ? addDays(asOf,1) : asOf;
-    const {dayChoice,...saved}=s;
+    const {dayChoice,bellChoice,...saved}=s;
     return {...saved, books:'daily', month:s.start>free ? s.start : free};
   }
 
@@ -667,13 +828,15 @@
   }
 
   // Only saved lessons advance the sequence. A missed day shifts all later dates.
-  function monthSchedule(state, asOf = todayKey(), firstKind) {
+  function monthSchedule(state, asOf = todayKey(), firstKind, projected) {
     if (!state.month) return null;
     const {month,monthBells,boxing} = globalThis.RoundsCatalog;
     const history = pastSessions(state,addDays(asOf,1));
     const prior = history.findLast(h=>h.date<state.month);
     const first = firstKind || (prior && prior.kind!=='strength' ? 'strength' : 'boxing');
     const logged = history.filter(h=>h.plan?.daily && h.plan.month===state.month);
+    const chooseBell=bellMode(state) && bellQueue(state,history,projected);
+    const pending=liftTests(state,asOf).some(t=>t.embedded && t.date===asOf);
     const goal=globalThis.RoundsCatalog.goals[goalOf(state)];
     const rotation={boxing:goal.box || boxing.map(b=>b.id),strength:goal.bells || monthBells};
     const last={}, count={boxing:0,strength:0};
@@ -698,6 +861,8 @@
       let id = logged[i]?.plan.routine || series[index%series.length];
       // Changing the focus halfway through a cycle must not repeat yesterday's drill of this kind.
       if (!logged[i] && last[kind]===id) id=series.find(key=>key!==id && key!==series[(index+1)%series.length]);
+      if (chooseBell && kind==='strength' && !logged[i] && !(pending && date===asOf))
+        id=chooseBell(date,due,i-logged.length+1);
       last[kind]=id;
       return {id,kind,date,due,week:Math.floor(i/7)+1,number:i+1,done:!!logged[i]};
     });
@@ -705,6 +870,7 @@
   }
 
   function difficult(session) {
+    if (session?.bell) return bellHard(session);
     return session?.fit === 'lighter' || session?.plan?.blocks.some(b => !completed(session, b));
   }
 
@@ -1386,7 +1552,8 @@
     const since = recent.length-1-recent.lastIndexOf(signals.at(-1));
     if (since>=4) return null;
     const requests = signals.filter(h=>h.fit==='lighter').length;
-    const hard = signals.filter(h=>h.fit!=='lighter' && h.results.some(r=>r.effort==='hard' || r.quality==='lost')).length;
+    const hard = signals.filter(h=>h.fit!=='lighter' && (h.bell ? h.bell.effort>=8 || h.bell.quality==='lost' :
+      h.results.some(r=>r.effort==='hard' || r.quality==='lost'))).length;
     const missed = signals.length-requests-hard;
     const summary = [
       hard && spokenCount(hard,'тяжёлое занятие','тяжёлых занятия','тяжёлых занятий'),
@@ -1402,6 +1569,11 @@
       rounds:0,scenes:0,boxingSeconds:0,counted:0,rate:null,lifts:new Map()};
     let pairs=0,seconds=0;
     for (const h of entries) {
+      if (h.bell) {
+        stats.rated++;
+        if (h.bell.quality==='clean') stats.clean++;
+        stats.circuits=(stats.circuits||0)+1;
+      }
       for (const b of h.plan.blocks) {
         const r=h.results.find(row=>row.id===b.id);
         if (!r?.sets || (!b.reps && b.id!=='shadow-boxing')) continue;
@@ -1477,7 +1649,7 @@
     const box=upcoming.find(p=>p.kind==='boxing')?.blocks.find(b=>b.id==='shadow-boxing');
     const liftReview=upcoming.flatMap(p=>p.blocks).find(b=>b.liftReview);
     let advice=topic.tip;
-    let reason=topic.detail;
+    let reason=bellMode(state) && topic.timed || topic.detail;
     if (first?.reduced || fatigue) {
       advice=fatigue?.soft && !difficult(latest) ? 'Возвращай объём постепенно.' : 'Начни с облегчённого занятия.';
       reason=first?.reduced ? first.why : 'За семь дней — '+fatigue.summary+'.';
@@ -1502,11 +1674,34 @@
       advice='Проверь, подходит ли тебе цель программы.';
       reason='Последнее занятие ты отметил как «Не моё». Выбор цели меняет частоту комплексов.';
     } else if (current.hard) {
-      advice='Сохраняй запас и отмечай, как дался каждый подход.';
+      advice=bellMode(state)?'Оставь запас сил к концу занятия.':'Сохраняй запас и отмечай, как дался каждый подход.';
       reason='На этой неделе были трудности. Сравни следующее выполнение с последней записью того же упражнения.';
     } else if (box?.response==='choice' && shadow?.response==='guided') {
       advice='В бою с тенью выбери ответ на действие соперника сам.';
       reason='Два занятия с подсказками дались легко, техника сохранилась. Тренер назовёт ситуацию и оставит решение тебе.';
+    } else if (first?.bell || latest?.bell && bellMode(state)) {
+      const workout=upcoming.find(p=>p.bell);
+      const last=recent.findLast(h=>h.bell);
+      if (workout?.routine===RoundsCatalog.benchmark) {
+        advice='Пройди пять кругов с двумя гирями по 12 кг.';
+        reason='Для сравнения замеров сохраняй порядок движений, вес и минуту отдыха между кругами.';
+      } else if (last && last.bell.quality!=='clean') {
+        advice='Сначала закрепи технику в спокойном темпе.';
+        reason='В комплексе «'+last.plan.title+'» были сбои. Время с разной техникой не сравниваем.';
+      } else if (last && !['none','other'].includes(last.bell.limiter)) {
+        const key=last.bell.limiter;
+        advice={
+          grip:'Дай кистям отдохнуть между движениями.',
+          breath:'Начни первый круг в более спокойном темпе.',
+          legs:'Следи за глубиной приседа к концу круга.',
+          arms:'Оставь запас для последних повторов.',
+          trunk:'Следи за положением корпуса при смене движений.'
+        }[key];
+        reason='В комплексе «'+last.plan.title+'» ты отметил ограничение «'+bellLimiters[key]+'». Если нужна пауза, поставь гири на пол. Время продолжит идти.';
+      } else if (workout) {
+        advice='Сохрани ровную технику до конца комплекса «'+workout.title+'».';
+        reason=workout.why;
+      }
     } else if (recent.length>=2 && recent.slice(-2).every(easySession)) {
       const strength=upcoming.find(p=>p.kind==='strength');
       const lift=!strength?.reduced && (strength?.blocks.find(b=>b.advanced || b.addedSet) ||
@@ -1549,6 +1744,7 @@
       return {date,month:state.month,kind:'rest',title:'Занятие перенесено',blocks:[],seconds:0,minutes:0,
         nextStrength:next,transition,missed:true,why:'В этот день нет записи. Следующее занятие сдвинулось вместе с расписанием.'};
     }
+    if (Object.hasOwn(RoundsCatalog.bellComplexes,day.id)) return bellPlan(day,state,past,month);
     const box = day.kind==='boxing';
     const previous = past.findLast(h=>h.kind===day.kind);
     const ahead = day.number - month.done - 1;
@@ -1749,7 +1945,7 @@
       if (date<month.end) return bookDay(state,date,past,byId,month,asOf);
       const length = month.days.length;
       const cycle = {...state,month:addDays(month.end,length*Math.floor((ordinal(date)-ordinal(month.end))/length))};
-      return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf,otherKind(month.days.at(-1).kind)),asOf);
+      return bookDay(cycle,date,past,byId,monthSchedule(cycle,asOf,otherKind(month.days.at(-1).kind),month.days),asOf);
     }
     const schedule = routine(state, date, asOf, past);
     const {kind: planned, next, done, moved} = schedule;
@@ -1967,5 +2163,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {bellTask, bellRest, bellLoad, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();
