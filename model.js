@@ -646,9 +646,15 @@
     return {...def,id,level,rows,sides,sizes,total:sizes.reduce((a,b)=>a+b),limit:def.limit||1200};
   }
 
-  function bellProbe() {
-    const task=bellTask(globalThis.RoundsCatalog.benchmark);
-    return {...task,probe:true,rows:[task.rows[0]],sizes:[task.sizes[0]],total:task.sizes[0],rest:0};
+  function bellProbe(id=globalThis.RoundsCatalog.benchmark,level=3,round=1) {
+    const task=bellTask(id,level);
+    if (!task || !Number.isInteger(round) || round<1 || round>task.rows.length) return;
+    // Keep the original round number for the picker and voice. The player
+    // gets only one row, so it cannot start another lap or carry a rep over.
+    const varies=task.rows.some(row=>row.some((n,i)=>n!==task.rows[0][i]));
+    const total=task.sizes[round-1];
+    return {...task,probe:true,round:varies?round:1,roundCount:varies?task.rows.length:1,
+      rows:[task.rows[round-1]],sizes:[total],total,rest:0};
   }
 
   function bellRest(task,splits) {

@@ -996,8 +996,9 @@
       const id=task.moves[move], item=items.get(id), n=task.rows[lap][move], step=id.endsWith('-march');
       const done=id==='bird-dog'?counts[move][0]+counts[move][1]:counts[move][side];
       const remaining=id==='bird-dog' && done?2*n-done:n-done;
-      const keys=first?[lap?'bell:work':'bell:start','circuit:'+(lap+1)]:[];
-      const words=first?['Круг '+(lap+1)]:[];
+      const round=probe?task.round:lap+1;
+      const keys=first?[lap?'bell:work':'bell:start','circuit:'+round]:[];
+      const words=first?['Круг '+round]:[];
       if (item.side && id!=='bird-dog') {
         if (side && !done) {
           keys.push('change:'+id);
@@ -1118,7 +1119,7 @@
         else announce(['bell:ready'],'Поставь гири рядом. Приготовься.');
       } else if (working || resting) {
         label.textContent=working?'Работа':'Отдых';
-        position.textContent=probe?'Пробный круг':(working?'Круг ':'Дальше · круг ')+(i+1)+' из '+task.rows.length;
+        position.textContent=probe?'Пробный круг'+(task.roundCount>1?' '+task.round:''):(working?'Круг ':'Дальше · круг ')+(i+1)+' из '+task.rows.length;
         if (working) hint.textContent='Лимит '+clock(task.limit)+' · нажми на движение для показа';
         list(i,working && !counting);
         action.textContent=i===task.rows.length-1?'Закончить последний круг':'Круг '+(i+1)+' готов';

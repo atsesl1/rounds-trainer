@@ -452,10 +452,10 @@
   const bellTask=p=>M.bellTask(p.routine,p.bell.level);
   const bellClock=ms=>clock(Math.ceil(ms/1000));
   const bellReps=n=>n+' '+plural(n,'повтор','повтора','повторов');
-  function bellVolume(t) {
+  function bellVolume(t,withRounds=true) {
     const n=t.rows.length, step=t.moves.findIndex(id=>id.endsWith('-march'));
     const steps=step<0?0:t.rows.reduce((sum,row)=>sum+row[step]*t.sides[step],0);
-    return n+' '+plural(n,'круг','круга','кругов')+' · '+bellReps(t.total-steps)+(steps?' и '+steps+' '+plural(steps,'шаг','шага','шагов'):'');
+    return (withRounds?n+' '+plural(n,'круг','круга','кругов')+' · ':'')+bellReps(t.total-steps)+(steps?' и '+steps+' '+plural(steps,'шаг','шага','шагов'):'');
   }
   function bellRest(t) {
     if (t.rest==='match') return 'Отдых по времени круга';
@@ -493,7 +493,7 @@
         '<button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану на сегодня</button>';
     const details='<p class="bell-volume">'+bellVolume(t)+'</p>'+bellList(t)+
       '<p class="bell-pause">'+icon('clock')+bellRest(t)+'</p>'+
-      (canStart?cameraOption(true,false,true):'')+
+      (canStart?cameraOption(true,false,t):'')+
       '<p class="subtle">Разминка 5 мин · работа до '+t.limit/60+' мин · заминка&nbsp;5&nbsp;мин</p>'+
       '<p class="plan-note"><strong>'+(control?'Контроль на время':'Ступень '+p.bell.level+' из 5')+'.</strong> '+esc(p.why)+'</p>'+
       (previous?'<p class="subtle">Прошлый результат · '+pretty(previous.date)+' · '+esc(bellSummary(previous))+'</p>':'')+
@@ -535,7 +535,7 @@
         const choose=available && (!control || plan?.routine===id);
         return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(t.name)+'</strong>'+
           '<span class="dose">'+bellVolume(t)+' · до '+(10+t.limit/60)+' мин</span></span><span class="chev">'+icon('down')+'</span></summary>'+
-          '<div class="routine-body">'+bellList(t)+'<p class="bell-pause">'+bellRest(t)+'</p>'+bellSource(t)+
+          '<div class="routine-body">'+bellList(t)+'<p class="bell-pause">'+bellRest(t)+'</p>'+bellSource(t)+cameraLink(true,t)+
           (choose?'<button class="button" type="button" data-bell="'+id+'">'+(M.bellMode(s)?'Выбрать на сегодня':'Включить гири на время и выбрать')+icon('arrow')+'</button>':
             control&&available?'<p>Замер появится в расписании через две недели после предыдущего, когда восстановишься.</p>':'')+
           '</div></details>';
@@ -1166,28 +1166,56 @@
         previewButton(item)+'<div class="plan-technique" hidden></div></div>';
     }).join('');
   }
+  function bellProbeOptions(task) {
+    const options=Object.entries(C.bellComplexes).map(([id,t])=>
+      '<option value="'+id+'"'+(id===task.id?' selected':'')+'>'+esc(t.name)+'</option>').join('');
+    const rounds=task.roundCount>1?'<div class="probe-pick"><span aria-hidden="true">Круг '+task.round+' из '+task.roundCount+'</span>'+
+      icon('down')+'<select id="probe-round" aria-label="Пробный круг" autocomplete="off">'+
+      Array.from({length:task.roundCount},(_,i)=>'<option value="'+(i+1)+'"'+(task.round===i+1?' selected':'')+'>Круг '+(i+1)+'</option>').join('')+
+      '</select></div>':'';
+    return '<h2 class="probe-pick"><span aria-hidden="true">'+esc(task.name)+'</span>'+icon('down')+
+      '<select id="probe-complex" aria-label="Комплекс" autocomplete="off">'+options+'</select></h2>'+
+      '<div class="probe-volume">'+rounds+'<p class="bell-volume" aria-live="polite">'+bellVolume(task,!rounds)+'</p></div>'+
+      bellList(task);
+  }
+
   function cameraPage(focus) {
     const box=location.hash==='#camera/boxing';
-    const task=location.hash==='#camera/bells' && M.bellProbe();
+    const [,,complex,level=3,round=1]=location.hash.split('/');
+    let task=isBellProbe() && (M.bellProbe(complex,+level,+round) || M.bellProbe());
+    const open='<button class="button" type="button" data-probe-open>'+icon('camera')+'Включить камеру</button>';
     const duration='<label class="field probe-duration">Время пробы<select autocomplete="off">'+
         '<option value="20">20 секунд</option><option value="30" selected>30 секунд</option><option value="60">1 минута</option></select></label>';
     main.innerHTML='<section class="probe"><h1>Проверка камеры</h1>'+
-      '<p>'+(box || task?'План и дневник не изменятся.':'Проба не меняет дневник, максимумы и программу.')+'</p>'+
+      '<p>'+(task?'Один круг. ':'')+(box || task?'План и дневник не изменятся.':'Проба не меняет дневник, максимумы и программу.')+'</p>'+
       '<nav class="probe-nav" aria-label="Вид тренировки">'+
         '<a href="#camera" '+(box || task?'':'aria-current="page"')+'>Силовые</a>'+
-        '<a href="#camera/bells" '+(task?'aria-current="page"':'')+'>Комплексы</a>'+
+        '<a href="'+(task?bellProbeLink(task):'#camera/bells')+'" '+(task?'aria-current="page"':'')+'>Комплексы</a>'+
         '<a href="#camera/boxing" '+(box?'aria-current="page"':'')+'>Бокс</a></nav>'+
-      (task?'<div><h2>'+esc(task.name)+'</h2><p class="bell-volume">'+bellVolume(task)+'</p>'+bellList(task)+'</div>'+
-        '<p>После разминки встань в кадр без гирь. На подготовку будет 10 секунд. Если счёт отстал, переходи к следующему движению.</p>':
+      (task?'<div class="probe-bells">'+bellProbeOptions(task)+'</div>'+
+        '<p>Разомнись и встань в кадр без гирь. До старта будет 10 секунд.</p>':
         box?'<fieldset class="options-list"><legend>Пробный раунд</legend><div class="fit-choices">'+
         '<label><input type="radio" name="probe-mode" value="coach" checked>По командам</label>'+
         '<label><input type="radio" name="probe-mode" value="free">Свои связки</label></div></fieldset>'+
         '<div class="probe-guide" aria-live="polite"></div>'+duration+
         '<p>Встань чуть боком и пробей двойку для настройки.</p>':liftOptions(duration))+
-      '<button class="button" type="button" data-probe-open>'+icon('camera')+'Включить камеру</button>'+
+      (task?'<div class="start-bar">'+open+'</div>'+
+        '<p>Если счёт отстал, переходи к следующему движению. Сверишь повторы после круга.</p>':open)+
       '<p class="subtle">Видео не записывается и не отправляется. Первая загрузка модели — около 23 МБ.</p></section>'+
       '<section class="probe" id="probe-result" hidden></section>';
     const page=main.querySelector('.probe'), result=main.querySelector('#probe-result');
+    if (task) {
+      const picker=page.querySelector('.probe-bells');
+      picker.onchange=({target})=>{
+        closePlanDemo();
+        task=target.id==='probe-round'?M.bellProbe(task.id,task.level,+target.value):M.bellProbe(target.value,task.level);
+        const href=bellProbeLink(task);
+        window.history.replaceState(null,'',href);
+        page.querySelector('.probe-nav [aria-current]').href=href;
+        picker.innerHTML=bellProbeOptions(task);
+        picker.querySelector('#'+target.id).focus({preventScroll:true});
+      };
+    }
     const prepare=task?()=>({report:(host,row)=>bellProbeResult(host,task,row)}):box?boxingProbe(page):liftProbe(page);
     function start() {
       closePlanDemo();
@@ -1202,7 +1230,7 @@
           result.hidden=true;
           result.replaceChildren();
           page.hidden=false;
-          (task?main:page.querySelector('input:checked,select')).focus({preventScroll:true});
+          page.querySelector('input:checked,select').focus({preventScroll:true});
           window.scrollTo(0,0);
         };
         main.focus({preventScroll:true});
@@ -1219,22 +1247,32 @@
 
   function bellProbeResult(host,task,{laps,ms,reason}) {
     const lap=laps?.[0], changes=lap?.changes || [];
-    const detected={'double-deadlift':'Переход по первому приседу','goblet-squat':'Переход по тяге справа',row:'Смена руки по движению'};
+    const detected={'goblet-squat':'первому приседу',row:'тяге справа',swing:'первому маху',pushup:'первому отжиманию',
+      'bell-row':'тяге к животу','double-deadlift':'тяге с пола','bird-dog':'движению на четвереньках',
+      'step-burpee':'первому бёрпи','farmer-march':'первому шагу','suitcase-march':'первому шагу'};
     const rows=task.moves.flatMap((id,move)=>Array.from({length:task.sides[move]},(_,side)=>{
-      const name=byId.get(id).name+(task.sides[move]===2?(side?' · слева':' · справа'):'');
-      const change=changes.find(c=>c.move===move && c.side===side);
-      const reached=change || lap?.move===move && lap.side===side;
+      // Alternating extensions have two counters but only one transition.
+      const alternate=id==='bird-dog', first=side+1<task.sides[move];
+      let name=byId.get(id).name;
+      if (alternate) name=side?'Левая рука и правая нога':'Правая рука и левая нога';
+      else if (id==='suitcase-march') name=side?'Шаги с гирей слева':'Шаги с гирей справа';
+      else if (id==='farmer-march') name='Шаги с двумя гирями';
+      else if (task.sides[move]===2) name+=side?' · слева':' · справа';
+      const change=changes.find(c=>c.move===move && (alternate?!first:c.side===side));
+      const reached=lap && (move<lap.move || move===lap.move && (alternate || side<=lap.side));
       const count=reached?lap.counts[move][side]:null;
-      let how=reached?'Проба остановлена':'';
+      let how=!reached?'':alternate && first?'На четвереньках · по очереди':'Проба остановлена';
       if (change) {
-        const action=side+1<task.sides[move]?'Смена руки':move+1===task.moves.length?'Финиш':'Переход';
-        const label=change.via==='movement'?detected[id]:action+(change.via==='gesture'?' по жесту':' по счёту');
+        const action=first?'Смена руки':move+1===task.moves.length?'Финиш':'Переход';
+        const label=change.via==='movement'?(first?'Смена руки по движению':'Переход по '+(detected[task.moves[move+1]] || 'движению')):
+          action+(change.via==='gesture'?' по жесту':' по счёту');
         how=clock(Math.floor(change.at))+' · '+label;
       }
+      if (lap?.review?.includes(move)) how+=' · Проверь паузу внизу';
       return {name,count,goal:task.rows[0][move],how};
     }));
     const total=rows.reduce((sum,row)=>sum+(row.count??0),0);
-    host.innerHTML='<h1>Итог пробы</h1><p>'+esc(task.name)+' · '+clock(Math.floor(ms/1000))+'</p>'+
+    host.innerHTML='<h1>Итог пробы</h1><p>'+esc(task.name)+(task.roundCount>1?' · круг '+task.round:'')+' · '+clock(Math.floor(ms/1000))+'</p>'+
       (reason?'<p role="status">'+esc(reason)+'</p>':'')+
       '<div class="probe-lap"><h2>'+(lap?'Камера · '+total+' из '+task.total:'Счёт не начался')+'</h2>'+
       (lap?rows.map(({name,count,goal,how},i)=>
@@ -1244,10 +1282,11 @@
           '<input type="text" inputmode="numeric" name="own-'+i+'" autocomplete="off" aria-describedby="diff-'+i+'"></label>'+
           '<span class="dose" id="diff-'+i+'" role="status"></span>')+'</div>').join('')+
         '<label class="choice"><input type="checkbox" autocomplete="off" data-compare>Сравнить со своим счётом</label>':'')+'</div>'+
+      (lap && task.moves.includes('suitcase-march')?'<p>Камера считает шаги. В какой руке гиря, она не видит.</p>':'')+
       (lap?.firstLoss!=null?'<p>На '+clock(Math.floor(lap.firstLoss))+' камера потеряла тебя из виду. Проверь ракурс и освещение.</p>':'')+
       '<p class="subtle">Камера выключена. Дневник и программа без изменений.</p>'+
       '<div class="probe-actions"><button type="button" class="button" data-retry>Повторить пробу</button>'+
-      '<button type="button" class="text-btn" data-choose>К началу пробы'+icon('right')+'</button></div>';
+      '<button type="button" class="text-btn" data-choose>Выбрать другой комплекс'+icon('right')+'</button></div>';
     if (!lap) return;
     const compare=host.querySelector('[data-compare]');
     const fields=[...host.querySelectorAll('.probe-move label')];
@@ -1553,8 +1592,13 @@
     }
   }
 
+  function bellProbeLink({id,level,round=1}) {
+    if (id===C.benchmark && level===3) return '#camera/bells';
+    return '#camera/bells/'+id+(level!==3 || round!==1?'/'+level:'')+(round!==1?'/'+round:'');
+  }
   function cameraLink(weighted=true,circuit=false) {
-    return '<a class="text-btn check-link" href="#camera'+(circuit?'/bells':weighted?'':'/boxing')+'">Проверить камеру без записи'+icon('right')+'</a>';
+    const href=circuit?bellProbeLink(circuit):weighted?'#camera':'#camera/boxing';
+    return '<a class="text-btn check-link" href="'+href+'">Проверить камеру без записи'+icon('right')+'</a>';
   }
   function cameraOption(weighted=false,box=true,circuit=false) {
     const what=circuit?'Упражнения и круги сменяются сами. Сверишь счёт после финиша.':
@@ -2152,10 +2196,11 @@
       +'<label class="field">Что помогло или мешало? <input type="text" name="note" maxlength="160" autocomplete="off" placeholder="Например, к концу терял равновесие"></label></fieldset>'
       +'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
+  const isBellProbe=()=>location.hash==='#camera/bells' || location.hash.startsWith('#camera/bells/');
   function route() {
     const key=location.hash.slice(1);
     if (key==='bells') return 'routines';
-    if (key==='camera/boxing' || key==='camera/bells') return 'camera';
+    if (key==='camera/boxing' || isBellProbe()) return 'camera';
     if (key==='check/boxing') return 'check';
     if (key.startsWith('max=') || key.startsWith('max/')) return 'max';
     return key==='auto'?'settings':key==='month'||key==='goal'?'routines':Object.hasOwn(views,key)?key:'today';
@@ -2182,7 +2227,7 @@
     if (!recording) liftRows=cameraRows=undefined;
     nav();
     if (view==='camera') {
-      document.title=views.camera[0]+(location.hash==='#camera/boxing'?' · Бокс':location.hash==='#camera/bells'?' · Комплексы':'')+' · Раунды';
+      document.title=views.camera[0]+(location.hash==='#camera/boxing'?' · Бокс':isBellProbe()?' · Комплексы':'')+' · Раунды';
       cameraPage(focus);
       return;
     }
