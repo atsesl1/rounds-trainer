@@ -1397,13 +1397,16 @@
     if (!round) return null;
     const elapsed = phase.seconds-seconds;
     const cutoff = round.interval ? 0 : 5; // Test cues already reserve the final countdown. The sample has none.
-    const last = seconds>cutoff && round.events.findLast(e=>e.at<=elapsed);
-    const event = last && elapsed-last.at<(round.interval?3:last.key==='burst'?10:5) ? last : null;
-    const key = event?.key || (!round.response && elapsed<5 ? round.topic : '');
+    const last = round.events.findLast(e=>e.at<=elapsed && e.at<phase.seconds-cutoff);
+    const event = seconds>cutoff && last && elapsed-last.at<(round.interval?3:last.key==='burst'?10:5) ? last : null;
+    // Keep demonstrating between voice cues. A paced test still asks for one response per cue.
+    const move = round.interval ? event : last;
+    const key = move?.key || (!round.response && !round.interval ? round.topic : '');
     const films = globalThis.RoundsCatalog.coach.films;
     const film = round.response==='choice' ? 'stance' : films[key] || 'stance';
-    const signal = {text:event ? event.text || globalThis.RoundsCatalog.coach.cues[event.key] : '',
-      film, at:event?.at || 0, loop:film==='stance' || film==='burst'};
+    const title = move && (move.text || globalThis.RoundsCatalog.coach.cues[key]);
+    const signal = {text:event ? title : '', film, at:move?.at || 0};
+    if (move && !event && film!=='stance') signal.demoTitle=title;
     if (round.response!=='choice' && seconds>cutoff) {
       const soon = round.events.find(e=>e.at>elapsed && e.at<=elapsed+3 && e.at<phase.seconds-cutoff);
       if (soon && films[soon.key] && films[soon.key]!=='stance') signal.prepare=films[soon.key];

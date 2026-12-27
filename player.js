@@ -355,7 +355,7 @@
       const signal = RoundsModel.coachSignal(phase,seconds);
       const cue = signal?.text || '';
       if (signal) {
-        const title = cue || phase.coaching.title;
+        const title = cue || signal.demoTitle || phase.coaching.title;
         if (exercise.textContent!==title) exercise.textContent = title;
         if (mode==='running' && !document.hidden) {
           demo.sync(signal, title);
@@ -955,8 +955,18 @@
     function film(item) {
       demo?.close();
       technique.hidden=!item;
+      technique.classList.remove('is-left-side');
       demo=item && RoundsTechnique.create(technique,item);
-      if (demo && !matchMedia('(prefers-reduced-motion: reduce)').matches) demo.play();
+      demo?.play(true);
+    }
+    function showMove(index) {
+      const line=board.children[index];
+      if (line?.getAttribute('aria-expanded')!=='true') {
+        for (const b of board.children) b.setAttribute('aria-expanded',String(b===line));
+        film(line && items.get(task.moves[index]));
+      }
+      const active=laps[splits.length];
+      technique.classList.toggle('is-left-side',active?.move===index && task.moves[index]!=='bird-dog' && !!active.side);
     }
     function dose(n,step) {
       return step?RoundsModel.spokenCount(n,'шаг','шага','шагов'):RoundsModel.spokenCount(n,'повторение','повторения','повторений');
@@ -978,8 +988,7 @@
         line.setAttribute('aria-expanded','false');
         line.onclick=()=>{
           const open=line.getAttribute('aria-expanded')!=='true';
-          for (const b of board.children) b.setAttribute('aria-expanded',String(open && b===line));
-          film(open?item:null);
+          showMove(open?j:-1);
           if (open) technique.scrollIntoView({block:'nearest'});
         };
         board.append(line);
@@ -1032,11 +1041,11 @@
       }
       const {move,side,counts,unseen}=now, id=task.moves[move];
       const alternate=id==='bird-dog', n=task.rows[i][move];
+      const sideText=!alternate && task.sides[move]===2?(side?'Левая рука':'Правая рука'):'';
       const changed=!prev || prev.move!==move || (!alternate && prev.side!==side);
       if (changed) {
-        if (prev) film(null);
+        if (demo) showMove(move);
         for (const [j,line] of [...board.children].entries()) {
-          line.setAttribute('aria-expanded','false');
           if (j===move) line.setAttribute('aria-current','step');
           else line.removeAttribute('aria-current');
           if (j<move) {
@@ -1045,7 +1054,9 @@
             line.querySelector('small').textContent=full && !now.review.includes(j)?'Готово':'Сверить после финиша';
           }
         }
-        title.textContent=items.get(id).name;
+        const item=items.get(id);
+        title.textContent=item.name;
+        if (sideText) board.children[move].querySelector('small').textContent=sideText+' · '+item.load;
         cue(i,now,!prev);
       }
       const count=alternate?counts[move][0]+counts[move][1]:counts[move][side];
@@ -1054,8 +1065,7 @@
       if (counter.textContent!==value) {
         counter.textContent=value;
       }
-      counter.setAttribute('aria-label',title.textContent+' · '+count+' из '+target);
-      const sideText=task.sides[move]===2?(side?'Левая рука':'Правая рука'):'';
+      counter.setAttribute('aria-label',title.textContent+' · '+(sideText?sideText+' · ':'')+count+' из '+target);
       if (unseen!==prev?.unseen) label.textContent=unseen?'Вернись в кадр':'Работа';
       const help=unseen?'Время идёт. Счёт возобновится сам.':alternate?'Чередуй стороны · по '+n:
         sideText || (id.endsWith('-march')?'Шаги на месте':'Камера считает повторы');
@@ -1236,7 +1246,10 @@
     stop.onclick=exit;
     dialog.oncancel=e=>{e.preventDefault();exit();};
     const interrupt=()=>{ if (dialog.open) dialog.close(); };
-    const resume=()=>{ if (document.hidden) quiet(); else tick(); };
+    const resume=()=>{
+      if (document.hidden) { quiet(); demo?.pause(); }
+      else { tick(); demo?.play(true); }
+    };
     dialog.onclose=()=>{
       clearInterval(timer);
       document.removeEventListener('visibilitychange',resume);

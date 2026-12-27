@@ -30,9 +30,8 @@
     video.poster = base + '.jpg';
     video.muted = true;
     let closed = false, request = 0, source = base + '.mp4', name = item.name, tip = item.tip;
-    let signal = null, stopped = false, replay = false, replayUntil = 0;
+    let signal = null, stopped = false;
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const position = () => Math.max(0, phaseTime() - signal.at);
     const movie = film => './technique/box-' + film + '.mp4';
     // One phase sequence can repeat within a film (loaded marches, boxing).
     const cycle = sequence ? sequence[sequence.length-1][0] : 90;
@@ -85,8 +84,6 @@
       active = next;
     }
 
-    // A timed instruction overrides this loop. Each specific answer plays once.
-    video.loop = !reduced() && (practice || (!!phaseTime && (!!lift || item.group==='sport' || item.group==='warmup')));
     if (sequence) showSteps();
     if (boxing && practice) {
       const options = document.createElement('div');
@@ -135,7 +132,7 @@
       // Discard a failed media buffer while retaining the same offline file.
       if (video.error && video.getAttribute('src') === source) source = source.split('#')[0] + '#retry-' + owner;
       if (video.getAttribute('src') !== source) video.src = source;
-      if (video.ended && (!signal || replay)) video.currentTime = 0;
+      if (video.ended) video.currentTime = 0;
       label(!video.paused && video.readyState >= 2 ? 'Остановить показ' : 'Загрузка…');
       video.play().catch(error => {
         if (closed || owner !== request || error.name === 'AbortError') return;
@@ -147,22 +144,13 @@
       });
     }
 
-    // The workout clock owns the cue. A seek or a return from the lock screen may
-    // land in the middle of a combination or after its one and only repetition.
+    // On a seek or a return from the lock screen, join the current repetition.
     function align() {
-      if (!signal && (!sequence || !phaseTime || reduced())) return;
-      if (stopped || replay || signal?.film === 'stance' || !Number.isFinite(video.duration) || !video.duration) return;
-      const offset = signal ? position() : Math.max(0,phaseTime());
-      const looping = !signal || signal.loop;
-      const target = looping ? offset % video.duration : Math.min(offset, video.duration);
+      if (!phaseTime || (!signal && !sequence) || reduced() || stopped || signal?.film === 'stance') return;
+      if (!Number.isFinite(video.duration) || !video.duration) return;
+      const target = Math.max(0, phaseTime() - (signal?.at || 0)) % video.duration;
       const delta = Math.abs(video.currentTime - target);
-      if (!video.seeking && delta > .12 && (!looping || video.duration - delta > .12)) video.currentTime = target;
-      if (!looping && offset >= video.duration) {
-        if (!video.paused) video.pause();
-        markStep(-1);
-        label('Повторить показ', 'Повторить');
-        return false;
-      }
+      if (!video.seeking && delta > .12 && video.duration - delta > .12) video.currentTime = target;
     }
 
     function release(v) {
@@ -189,15 +177,11 @@
 
     function sync(next, title) {
       if (closed || document.hidden) return;
-      // Let a requested replay finish during the quiet gap. A new cue always wins.
-      if (replay && !video.paused && !next.text && next.film === 'stance' &&
-          position() >= video.duration && phaseTime() < replayUntil) return;
       const changed = signal?.film !== next.film || (next.film !== 'stance' && signal.at !== next.at);
       if (!signal) button.classList.add('is-cue');
       signal = next;
       if (changed) {
         ++request;
-        replay = false;
         source = movie(next.film);
         name = next.film === 'stance' ? 'Боксёрская стойка' : title;
         tip = name + '. Оранжевая перчатка на левой руке, синяя на правой.';
@@ -210,14 +194,14 @@
           queued = null;
           listen();
         }
-        video.loop = next.loop && !reduced();
         if (stopped || reduced()) {
           // Do not leave a frozen frame of the previous command on screen.
           if (video.hasAttribute('src')) { video.removeAttribute('src'); video.load(); }
           label('Смотреть технику', 'Смотреть');
         } else play(true);
-      } else if (!stopped && !replay && !video.error && align() !== false && video.paused) {
-        play(true);
+      } else if (!stopped && !reduced() && !video.error) {
+        align();
+        if (video.paused) play(true);
       }
       prepare(next.prepare);
     }
@@ -225,6 +209,7 @@
     function listen() {
       // Follow the displayed frame, including a manual replay, pause or seek.
       const v = video;
+      v.loop = !reduced();
       let callback;
       function follow(_, frame) {
         callback = undefined;
@@ -238,7 +223,7 @@
       };
       video.onloadedmetadata = align;
       video.onplaying = () => {
-        if (align() === false) return;
+        align();
         if (steps.length) {
           markStep(v.currentTime);
           if (v.requestVideoFrameCallback && callback===undefined) callback = v.requestVideoFrameCallback(follow);
@@ -248,7 +233,6 @@
         label('Остановить показ');
       };
       video.onpause = () => {
-        if (signal && !signal.loop && !replay && position() >= video.duration) return;
         if (video.paused && !video.ended && !video.error && video.hasAttribute('src')) label('Смотреть дальше', practice ? 'Продолжить' : 'Смотреть');
       };
       video.onended = () => {
@@ -262,12 +246,7 @@
       // WebKit can leave paused=false after a failed load. Retry on the first tap.
       stopped = !video.error && !video.paused && !video.ended;
       if (stopped) video.pause();
-      else {
-        replay = !!signal && (video.ended || reduced() || (!signal.loop && position() >= video.duration));
-        replayUntil = replay && video.readyState ? phaseTime() + video.duration : 0;
-        if (replay && video.readyState) video.currentTime = 0;
-        play();
-      }
+      else play();
     };
     label('Смотреть технику', 'Смотреть');
 
