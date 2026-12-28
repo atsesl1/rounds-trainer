@@ -7,26 +7,29 @@
     if (!loading.has(key)) loading.set(key,read().catch(error=>{loading.delete(key);throw error;}));
     return loading.get(key);
   }
-  async function read(file) {
-    const response=await fetch('./'+file);
+  async function read(file,bytes) {
+    const response=await fetch('./'+file,bytes ? {headers:{Range:'bytes=0-'+(bytes-1)}} : undefined);
     if (!response.ok) throw Error('Не удалось загрузить голос тренировки.');
     return file.endsWith('.json') ? response.json() : response.blob();
   }
 
   const voiceIndex=()=>once('index',()=>read('coach-ru.json'));
-  async function loadVoice(brief) {
+  async function loadVoice(brief,selection) {
     const index=await voiceIndex();
     // The local source tree has a single PCM. Published builds can load
     // just the strength feedback and reuse it in the full timer later.
     if (brief && !index.lifts) return preload();
+    const entries=Object.entries(brief?index.lifts:index.clips).filter(([key])=>!selection || selection.has(key));
+    // The check is first in the published file. Pages can send just that range.
+    // An installed app may return the entire cached file with the same offsets.
+    const bytes=selection && Math.max(...entries.map(([, [start,length]])=>start+length))*bytesPerSample;
     const [pcm,extra]=await Promise.all([
-      read(brief?'coach-lift.pcm':'coach-ru.pcm'),
+      read(brief?'coach-lift.pcm':'coach-ru.pcm',bytes),
       !brief && index.lifts ? preload(true) : null
     ]);
-    const rate=index.sampleRate, clips=brief?index.lifts:index.clips;
-    if (rate !== sampleRate || pcm.size % bytesPerSample !== 0) throw Error('Неподдерживаемый формат голоса.');
+    if (index.sampleRate !== sampleRate || pcm.size % bytesPerSample !== 0) throw Error('Неподдерживаемый формат голоса.');
     const voice = new Map(extra);
-    for (const [key, [start, length]] of Object.entries(clips)) {
+    for (const [key, [start, length]] of entries) {
       if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length <= 0 ||
           (start + length) * bytesPerSample > pcm.size) throw Error('Повреждена запись подсказки: ' + key);
       voice.set(key, pcm.slice(start * bytesPerSample, (start + length) * bytesPerSample));
@@ -157,6 +160,11 @@
       {at:duration-chimeSeconds, tone:988, clips:[], label:'Финиш'}
     ]
   };
+  soundCheck.keys=new Set(soundCheck.cues.flatMap(cue=>cue.clips));
+
+  function checkVoice() {
+    return loading.get('lifts') || once('sound',()=>loadVoice(true,soundCheck.keys));
+  }
 
   function tone(frequency) {
     const samples = new Int16Array(Math.round(sampleRate * chimeSeconds));
@@ -219,7 +227,7 @@
     signal?.throwIfAborted();
     const check=plan.kind===soundCheck.kind;
     const {phases, cues, workoutSeconds} = check ? soundCheck : timeline(plan);
-    const voice = check || voiceEnabled ? await preload(check) : null;
+    const voice = check ? await checkVoice() : voiceEnabled ? await preload() : null;
     signal?.throwIfAborted();
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
