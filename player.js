@@ -9,7 +9,7 @@
     return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
   }
 
-  function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord, from=0, camera} = {}) {
+  function open(plan, {onGesture, onPhase, onActive, onRelease, onClose, onRecord, from=0, camera, getContext} = {}) {
     if (camera?.enabled() && plan.blocks.some(b=>RoundsLifting.kind(b.id))) plan={...plan,liftBreaks:true};
     const phases = RoundsModel.playerPhases(plan);
     if (!phases.length || document.querySelector('.workout-player[open]')) return camera?.close();
@@ -76,7 +76,7 @@
     const liftReview=dialog.querySelector('.lift-review');
     let cameraIndex=-1;
     let demo = null, demoId = '', demoPending = false;
-    const voice = RoundsVoice.create(voiceStatus);
+    const voice = RoundsVoice.create(voiceStatus,getContext);
     let media = globalThis.RoundsPlayback?.available ? RoundsPlayback.open(plan, dialog, mediaChanged, () => tick()) : null;
     let wakeStatus = 'off';
     const screen = globalThis.RoundsPlayback?.screenLock?.(status => {
@@ -104,20 +104,22 @@
       notice.hidden = !message;
     }
 
-    function say(text, expiresAt) {
+    function say(text, expiresAt, keys, item=items.get(phases[index].id)) {
       if (!voiceToggle.checked) return;
       speechOnReturn = document.hidden;
-      voice.speak(text, expiresAt);
+      voice.speak(text, expiresAt, keys, RoundsTrack.boxingPhase(plan,item));
     }
 
     function announce(phase, seconds) {
-      say(RoundsModel.phaseAnnouncement(phase, items.get(phase?.id), blocks.get(phase?.id), seconds));
+      const item=items.get(phase?.id), block=blocks.get(phase?.id);
+      const keys=RoundsTrack.announcement(phase,block,item,seconds);
+      say(RoundsModel.phaseAnnouncement(phase,item,block,seconds),undefined,keys,item || null);
     }
 
     function repeatCue() {
       lastCount = '';
       if (mode === 'running') tick(true);
-      else if (mode === 'paused') voice.speak('Тренировка на паузе.');
+      else if (mode === 'paused') say('Тренировка на паузе.',undefined,['test:pause']);
     }
     voiceToggle.onchange = () => {
       camera?.pause();
@@ -373,10 +375,16 @@
       if (!media && mode === 'running') {
         const count = RoundsModel.roundCountdown(phase, phases[index + 1], seconds, items);
         if (count) {
-          if (count !== lastCount || index !== previous) say(count, now + remaining - (seconds - 1) * 1000);
+          if (count !== lastCount || index !== previous) say(count, now + remaining - (seconds - 1) * 1000,['count:'+seconds]);
         } else if (index !== previous || repeatSpeech) announce(phase, seconds);
-        else if (cue && lastCue!==cue) say(cue,now+Math.min(3000,remaining));
-        else if (sideChanged && side) say(pace || RoundsModel.sideInstruction(phase, item, seconds));
+        else if (cue && lastCue!==cue) {
+          const event=phase.coaching.events.find(e=>e.at===signal.at);
+          say(cue,now+Math.min(3000,remaining),['coach:'+event.key]);
+        } else if (sideChanged && side) {
+          const keys=pace ? (pace===RoundsModel.paceChanges[0].text?['faster','time:15']:['steady'])
+            : ['change:'+item.id,'second:'+item.id];
+          say(pace || RoundsModel.sideInstruction(phase,item,seconds),undefined,keys);
+        }
         lastCue = cue;
         lastCount = count;
       }
@@ -411,7 +419,11 @@
     }
 
     function visibility() {
-      if (document.hidden) { pauseTechnique(); return; }
+      if (document.hidden) {
+        pauseTechnique();
+        if (!media) leavePage();
+        return;
+      }
       if (media) { media.sync(); tick(); }
       else if (mode === 'running') tick(speechOnReturn);
       else if (mode === 'finished' && speechOnReturn) announce(null);
@@ -751,7 +763,7 @@
     let result;
     const stop = dialog.querySelector('.check-stop');
     const cancel = dialog.querySelector('.check-cancel');
-    const voice = voiceEnabled ? globalThis.RoundsVoice?.create() : null;
+    const voice = voiceEnabled ? globalThis.RoundsVoice?.create(null,options.getContext) : null;
     const lock = RoundsPlayback.screenLock(()=>{});
     let index = 0, stage, started, end, timer, demo, lastSecond;
 
@@ -801,7 +813,12 @@
       onPhase({kind:next});
       const cue = resting ? 'Отдых. '+(seconds===120?'Две минуты. ':'Одна минута. ')+hint.textContent :
         'Работа. '+sequence+'. '+item.name+'. '+hint.textContent;
-      voice?.speak(cue,started+10000);
+      const after=steps[index+1];
+      const keys=resting ? ['rest','time:'+seconds]
+        : ['bell:work','set:'+step.set,'of:'+step.sets,'name:'+step.id,'time:'+step.work,'test:count'];
+      if (resting && !after) keys.push('test:talk');
+      else if (resting) keys.push('next',after.set>1?'set:2':'name:'+after.id);
+      voice?.speak(cue,started+10000,keys);
     }
     function recordWork(stopped=false) {
       const {id,work} = steps[index];
@@ -845,7 +862,7 @@
         camera.rest(result,steps[index].rest-left,left,voiceEnabled);
       }
       if (left<=5 && (stage!=='rest' || (steps[index+1] && !tooHard()))) {
-        voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000);
+        voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000,['count:'+left]);
       }
     }
     function interrupt() {
@@ -858,7 +875,7 @@
       hint.textContent = message;
       if (tooHard() && steps[index+1]) {
         camera?.pause();
-        voice?.speak(message,end);
+        voice?.speak(message,end,['test:stop']);
       }
     };
     stop.onclick = ()=>finish('stopped');
@@ -916,41 +933,19 @@
     const auto=()=>camera?.enabled();
     let carry=false, lostAt=-Infinity;
     const lock=RoundsPlayback.screenLock(()=>{});
-    const speech=RoundsVoice.create();
+    const speech=RoundsVoice.create(message=>{
+      if (!message) return;
+      audioNote.hidden=false;
+      audioNote.textContent=message;
+    },sound.getContext);
     const warm=RoundsModel.testProtocol.warmup;
     let start=Date.now()+(probe?10000:300000), stage='', last=-1, timer, demo, result;
-    let nodes=[],utterance=0;
     const elapsed=()=>Math.min(limit,Date.now()-start);
     const remaining=()=>Math.max(0,(splits.at(-1)||0)+RoundsModel.bellRest(task,splits)-elapsed());
-    function quiet() {
-      utterance++;
-      for (const n of nodes) n.stop();
-      nodes=[];
-      speech.stop();
-    }
+    function quiet() { speech.stop(); }
     function announce(keys,text,seconds=12) {
-      quiet();
       if (!voice.checked || document.hidden) return;
-      const owner=utterance, expires=Date.now()+seconds*1000;
-      const fallback=()=>{
-        if (owner!==utterance || Date.now()>=expires || document.hidden) return;
-        if (speech.supported) speech.speak(text,expires);
-        else {
-          audioNote.hidden=false;
-          audioNote.textContent='Голос недоступен. Следи за командами на экране.';
-        }
-      };
-      if (!sound.context || sound.context.state!=='running') return fallback();
-      const ctx=sound.context;
-      RoundsTrack.clipsFor(ctx,[...new Set(keys)]).then(say=>{
-        if (owner!==utterance || Date.now()>=expires || document.hidden) return;
-        let at=ctx.currentTime+.06;
-        for (const key of keys) {
-          if (at-ctx.currentTime+say.duration(key)>seconds) break;
-          nodes.push(say(key,at));
-          at+=say.duration(key)+.12;
-        }
-      }).catch(fallback);
+      speech.speak(text,Date.now()+seconds*1000,keys);
     }
     function film(item) {
       demo?.close();
@@ -970,6 +965,12 @@
     }
     function dose(n,step) {
       return step?RoundsModel.spokenCount(n,'шаг','шага','шагов'):RoundsModel.spokenCount(n,'повторение','повторения','повторений');
+    }
+    // The benchmark was recorded as whole phrases. Other doses still use the exact row.
+    function fullCue(id,n,side) {
+      if (id==='double-deadlift' && n===10) return 'bell:ten';
+      if (id==='goblet-squat' && n===8) return 'bell:eight';
+      if (id==='row' && n===6 && side!==undefined) return side?'bell:left':'bell:right';
     }
     function list(index,read) {
       const row=task.rows[index], keys=[index?'bell:work':'bell:start','circuit:'+(index+1)], words=['Круг '+(index+1)];
@@ -992,7 +993,9 @@
           if (open) technique.scrollIntoView({block:'nearest'});
         };
         board.append(line);
-        keys.push('name:'+id,(step?'steps:':'reps:')+n);
+        const whole=fullCue(id,n);
+        if (whole) keys.push(whole);
+        else keys.push('name:'+id,(step?'steps:':'reps:')+n);
         words.push(item.name+', '+dose(n,step));
         if (item.side) {
           keys.push(id==='bird-dog'?'bell:alternate':'bell:side');
@@ -1008,20 +1011,22 @@
       const round=probe?task.round:lap+1;
       const keys=first?[lap?'bell:work':'bell:start','circuit:'+round]:[];
       const words=first?['Круг '+round]:[];
+      const whole=!done && fullCue(id,n,side);
+      if (whole) keys.push(whole);
       if (item.side && id!=='bird-dog') {
         if (side && !done) {
-          keys.push('change:'+id);
+          if (!whole) keys.push('change:'+id);
           words.push(item.sideCues.change);
         }
         const key=side?'second':'first';
-        keys.push(key+':'+id);
+        if (!whole) keys.push(key+':'+id);
         words.push(item.sideCues[key]);
       } else {
-        keys.push('name:'+id);
+        if (!whole) keys.push('name:'+id);
         words.push(item.name);
       }
       if (done) keys.push('bell:more');
-      keys.push((step?'steps:':'reps:')+remaining);
+      if (!whole) keys.push((step?'steps:':'reps:')+remaining);
       words.push((done?'Ещё ':'')+dose(remaining,step));
       if (id==='bird-dog') {
         keys.push(done?'bell:alternate':'bell:each');
@@ -1169,7 +1174,8 @@
         if (end) {
           clearInterval(timer);
           lock.setActive(false);
-          if (laps.length) timer=setTimeout(()=>dialog.close('result'),3500);
+          // Keep the result visible through both the finish and camera-review clips.
+          if (laps.length) timer=setTimeout(()=>dialog.close('result'),voice.checked?5200:3500);
         }
       }
     }
@@ -1255,7 +1261,7 @@
       document.removeEventListener('visibilitychange',resume);
       window.removeEventListener('hashchange',interrupt);
       camera?.close();
-      quiet();speech.close();demo?.close();lock.close();
+      speech.close();demo?.close();lock.close();
       sound.onActive(false);
       sound.onRelease();
       dialog.remove();
@@ -1288,7 +1294,7 @@
     tick();
   }
 
-  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish,workout,camera}) {
+  function testMaxima(ids,{onGesture,onPhase,onRelease,onSave,onFinish,workout,camera,getContext}) {
     const {testProtocol:rules,liftTestSteps}=RoundsModel;
     const steps=liftTestSteps(ids);
     if (!steps.length || document.querySelector('.workout-player[open]')) return camera?.close();
@@ -1311,14 +1317,15 @@
     let result,edited;
     const actions=dialog.querySelector('.trial-actions'), action=actions.querySelector('button');
     const skip=dialog.querySelector('.trial-skip'), stop=dialog.querySelector('.check-stop');
-    const voice=voiceEnabled ? globalThis.RoundsVoice?.create() : null;
+    const voice=voiceEnabled ? globalThis.RoundsVoice?.create(null,getContext) : null;
     const lock=RoundsPlayback.screenLock(()=>{});
     const rows=[];
     let index=0, warm=0, stage, started, end, timer, demo, last, elapsed, first, next, pausedAt;
     const origin=location.hash, start=Date.now(), deadline=start+(workout?.limit ?? rules.limit)*1000;
     const stopLabel=workout?'К плану без теста':'Закончить тест';
     let warmup;
-    const speak=text=>voice?.speak(text,Date.now()+12000);
+    const speak=(text,keys)=>voice?.speak(text,Date.now()+12000,keys);
+    const promptKeys=step=>['name:'+step.id,...(step.side?[(step.side==='right'?'first:':'second:')+step.id]:[])];
     const side=step=>step.side==='right'?'Справа':step.side==='left'?'Слева':'';
     const prompt=step=>{
       const item=items.get(step.id);
@@ -1391,11 +1398,12 @@
           (steps[next]?'Дальше — '+prompt(steps[next]):workout?'Дальше — '+items.get(workout.main.blocks[0].id).name+'.':'Это последний подход.');
         voice?.stop();
         if (!result || !voiceEnabled || !camera.testRest(result,(end-started)/1000)) {
-          speak('Отдых. Запиши чистые повторы.'+(steps[next]||workout?' Две минуты.':''));
+          const more=steps[next]||workout;
+          speak('Отдых. Запиши чистые повторы.'+(more?' Две минуты.':''),['rest','test:record',...(more?['time:120']:[])]);
         }
       } else if (warming) {
         hint.textContent=workout?'После разминки — тест. '+items.get(ids[0]).name+'.':'Без веса. Двигайся в комфортном темпе.';
-        speak('Разминка. '+item.name+'.');
+        speak('Разминка. '+item.name+'.',['warmup','name:'+item.id]);
       } else {
         const cue=step.side ? item.sideCues[step.side==='right'?'first':'second'] : '';
         const march=step.id.includes('march');
@@ -1405,7 +1413,12 @@
         hint.textContent=item.load+'. '+(cue?cue+' ':'')+(angle?angle+' ':'')+(working?
           (march?'Один шаг — один повтор. ':auto?'':'Считай чистые повторы. ')+'Сначала поставь вес, затем нажми кнопку.' :
           'Если теряешь технику или чувствуешь боль, остановись.');
-        speak((working?'Работа. ':workout?'Тест максимума. ':'Готовься. ')+prompt(step)+(working&&!auto?' Считай чистые повторы.':''));
+        const keys=promptKeys(step);
+        // Ten seconds of prep include a five-second countdown. Give the side priority.
+        if (working) keys.unshift('bell:work');
+        else if (!step.side) keys.unshift(workout?'test:max':'test:ready');
+        if (working&&!auto) keys.push('test:count');
+        speak((working?'Работа. ':workout?'Тест максимума. ':'Готовься. ')+prompt(step)+(working&&!auto?' Считай чистые повторы.':''),keys);
       }
       dialog.scrollTop=0;
     }
@@ -1430,10 +1443,10 @@
       if (shown===last) return;
       last=shown;
       time.textContent=clock(shown);
-      if (stage==='ready' && left<=5) voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000);
+      if (stage==='ready' && left<=5) voice?.speak(['','Один','Два','Три','Четыре','Пять'][left],end-(left-1)*1000,['count:'+left]);
       if (stage==='work' && left===30) {
         hint.textContent='Через 30 секунд тест закончится. Не ускоряйся.';
-        speak(hint.textContent);
+        speak(hint.textContent,['test:limit']);
       }
     }
     function finishSet() {
@@ -1454,7 +1467,7 @@
       position.textContent=workout?'Тест максимума · смени сторону':'Дальше · упражнение '+following.number+' из '+ids.length;
       hint.textContent=message;
       title.textContent=prompt(following);
-      speak(change+'Дальше — '+title.textContent);
+      speak(change+'Дальше — '+title.textContent,[...(change?['change:'+following.id]:[]),'next',...promptKeys(following)]);
       dialog.scrollTop=0;
     }
     function showError(text) {

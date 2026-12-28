@@ -1238,6 +1238,7 @@
       }
       if (task) {
         const sound=soundCues();
+        RoundsTrack.preload().catch(()=>{});
         RoundsCamera.setup('Начать пробу',camera=>RoundsPlayer.bellWorkout(task,sound,finish,camera),task.moves,task,sound);
       } else RoundsCamera.setup('Начать пробу',finish,[id],{...probe,sound:soundCues});
     }
@@ -2075,6 +2076,7 @@
 
     return {
       get context() { return audio; },
+      getContext: () => audio,
       onGesture: enableSound,
       onPhase: ring,
       onActive(active) {
@@ -2236,7 +2238,9 @@
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
     if (recording && liftRows?.length) main.querySelectorAll('.result-row').forEach(reviewSets);
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
-    if (view==='check' && main.querySelector('.pace-preview')) RoundsTrack.preload().catch(()=>{});
+    if (view==='check' || view==='max-test') {
+      RoundsTrack.preload(!!main.querySelector('#check-start[data-kind=strength]')).catch(()=>{});
+    }
     if (view==='max-test' || view==='max-results') {
       const form=document.getElementById('trial-form');
       if (form) trialSelection(form);

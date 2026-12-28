@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const sampleRate = 16000, bytesPerSample = 2;
+  const sampleRate = 24000, bytesPerSample = 2;
   const loading=new Map();
   function once(key,read) {
     if (!loading.has(key)) loading.set(key,read().catch(error=>{loading.delete(key);throw error;}));
@@ -13,8 +13,9 @@
     return file.endsWith('.json') ? response.json() : response.blob();
   }
 
+  const voiceIndex=()=>once('index',()=>read('coach-ru.json'));
   async function loadVoice(brief) {
-    const index=await once('index',()=>read('coach-ru.json'));
+    const index=await voiceIndex();
     // The local source tree has a single PCM. Published builds can load
     // just the strength feedback and reuse it in the full timer later.
     if (brief && !index.lifts) return preload();
@@ -65,6 +66,34 @@
     return [...clips, ...dose];
   }
 
+  // Mixed sessions change coach with the exercise. Warm-up and finish belong to the day.
+  function boxingPhase(plan,item) {
+    return !item || item.group==='warmup' ? plan.kind==='boxing' : item.group==='sport';
+  }
+
+  function recording(voice,key,boxing) {
+    return voice.get(boxing && voice.has('box:'+key) ? 'box:'+key : key);
+  }
+
+  function announcement(phase,block,item,seconds) {
+    if (!phase) return ['finish'];
+    const keys=phaseClips(phase,block,item);
+    if (seconds<phase.seconds) {
+      // Repeating after a pause must not give an old duration or the wrong side.
+      if (phase.kind==='rest') return ['rest'];
+      if (phase.kind==='transition') keys.splice(keys.indexOf('prepare'));
+      if (phase.kind==='work') {
+        const resume=['name:'+item.id];
+        if (block.reps) resume.push('reps:'+block.reps);
+        if (item.sideCues) resume.push((seconds>phase.seconds/2?'first:':'second:')+item.id);
+        return resume;
+      }
+    }
+    if (phase.nextTopic) keys.push('next','coach:'+phase.nextTopic);
+    if (phase.nextResponse) keys.push('coach:'+phase.nextResponse);
+    return keys;
+  }
+
   function timeline(plan) {
     const model = globalThis.RoundsModel;
     const items = new Map(globalThis.RoundsCatalog.items.map(item => [item.id, item]));
@@ -77,9 +106,8 @@
       if (!Number.isSafeInteger(phase.seconds) || phase.seconds <= 0 || at + phase.seconds > 1805)
         throw Error('Проверь длительность тренировки.');
       const item = items.get(phase.id), block = blocks.get(phase.id);
-      const boundary = {at, tone: phase.kind === 'work' ? 784 : 523, clips:phaseClips(phase, block, item)};
-      if (phase.nextTopic) boundary.clips.push('next','coach:'+phase.nextTopic);
-      if (phase.nextResponse) boundary.clips.push('coach:'+phase.nextResponse);
+      const boxing=boxingPhase(plan,item);
+      const boundary = {at, boxing, tone: phase.kind === 'work' ? 784 : 523, clips:announcement(phase, block, item)};
       cues.push(boundary);
       for (const event of phase.coaching?.events || []) {
         cues.push({at:at+event.at, clips:['coach:'+event.key]});
@@ -90,7 +118,7 @@
       if (phase.pace) {
         for (const {at:offset, clip} of model.paceChanges) {
           if (offset >= phase.seconds) break;
-          cues.push({at:at + offset, clips:clip === 'faster' ? [clip, 'time:15'] : [clip]});
+          cues.push({at:at + offset, boxing, clips:clip === 'faster' ? [clip, 'time:15'] : [clip]});
         }
       }
       for (let seconds = Math.min(5, phase.seconds); seconds >= 1; seconds--) {
@@ -98,11 +126,11 @@
         const time = at + phase.seconds - seconds;
         const clips = ['count:' + seconds];
         if (time === at) boundary.clips = clips;
-        else cues.push({at:time, clips});
+        else cues.push({at:time, boxing, clips});
       }
       at += phase.seconds;
     }
-    cues.push({at, tone:988, clips:['finish']});
+    cues.push({at, boxing:boxingPhase(plan), tone:988, clips:['finish']});
     cues.sort((a, b) => a.at - b.at);
     return {phases, cues, workoutSeconds:at};
   }
@@ -131,7 +159,7 @@
   }
 
   function render(cues, voice) {
-    // Blob slices share the source recording and silence. A 30-minute track needs no 55 MiB JS buffer.
+    // Share recording and silence slices instead of allocating a full workout in JS memory.
     const second = new Blob([new Uint8Array(sampleRate * bytesPerSample)]);
     const tones = new Map([523, 784, 988].map(hz => [hz, tone(hz)]));
     const parts = [];
@@ -147,7 +175,7 @@
       padTo(Math.round(cue.at * sampleRate));
       const clips = cue.tone ? [tones.get(cue.tone)] : [];
       if (voice) for (const key of cue.clips) {
-        const clip = voice.get(key);
+        const clip = recording(voice,key,cue.boxing);
         if (!clip) throw Error('Отсутствует запись подсказки: ' + key);
         clips.push(clip);
       }
@@ -172,10 +200,12 @@
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
 
-  async function clipsFor(context,keys,recordings) {
-    const voice=recordings || await preload(), buffers=new Map();
+  async function clipsFor(context,keys,recordings,boxing=false) {
+    const lifts=!recordings && !boxing && (await voiceIndex()).lifts;
+    const voice=recordings || await preload(!!lifts && keys.every(k=>Object.hasOwn(lifts,k)));
+    const buffers=new Map();
     await Promise.all(keys.map(async key=>{
-      const clip=typeof key==='number' ? tone(key) : voice.get(key);
+      const clip=typeof key==='number' ? tone(key) : recording(voice,key,boxing);
       if (!clip) throw Error('Отсутствует запись подсказки: '+key);
       const samples=new Int16Array(await clip.arrayBuffer());
       const buffer=context.createBuffer(1,samples.length,sampleRate);
@@ -261,7 +291,7 @@
   // Schedule recorded commands on the same audio clock the test reads for video.
   async function paceVoice(context,keys=RoundsModel.paceTest.keys) {
     const play=await clipsFor(context,['pace:rest','pace:last','pace:log','pace:stop','count:1','count:2','count:3','count:4','count:5',
-      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...keys.map(k=>'coach:'+k),523,784,988]);
+      ...RoundsModel.paceTest.steps.map(s=>'pace:'+s.set),...keys.map(k=>'coach:'+k),523,784,988],undefined,true);
     function round(step,at) {
       const end=at+step.work;
       const cues=step.events.map(event=>play('coach:'+event.key,at+event.at));
@@ -278,5 +308,5 @@
     return {play,round};
   }
 
-  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice, clipsFor};
+  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice, clipsFor, boxingPhase, announcement};
 })();
