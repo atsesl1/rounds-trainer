@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -31,6 +31,8 @@
     right:'<path d="m9 6 6 6-6 6"/>',
     down:'<path d="m6 9 6 6 6-6"/>',
     play:'<path d="m8 4 12 8-12 8V4Z"/>',
+    pause:'<path d="M8 5v14m8-14v14"/>',
+    speaker:'<path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>',
     book:'<path d="M12 6C8.7 3.8 5.2 4 2.5 4.7v14c3-.9 6.4-.7 9.5 1.4m0-14c3.3-2.3 6.8-2.1 9.5-1.4v14c-3-.9-6.4-.7-9.5 1.4V6Z"/>',
     check:'<path d="m4 12 5 5L20 6"/>',
     weight:'<path d="M8.2 10a5 5 0 1 1 7.6 0"/><path d="M6.5 11c-2.5 3.6-2.9 7.6-.6 9.1 1.8 1.2 10.4 1.2 12.2 0 2.3-1.5 1.9-5.5-.6-9.1-1.9-2.4-9.1-2.4-11 0Z"/>'
@@ -136,7 +138,7 @@
     } catch { state = null; storageIssue = 'Браузер не открыл сохранённый дневник. Проверь доступ к хранилищу и обнови страницу. Существующие записи сохранены без изменений.'; }
   }
   function save(next) {
-    if (route()==='camera') return false;
+    if (isProbe(route())) return false;
     if (storageIssue) { show(storageIssue); return false; }
     try {
       if (localStorage.getItem(dbKey)!==rawState) {
@@ -647,7 +649,8 @@
     const routine = C.routines.find(r=>r.id===state?.routine);
     const groups = [['strength','Силовые упражнения'],['bells','Для комплексов на время'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
     const hint = monthly ? 'Отметь знакомые движения. Остальные можно подтвердить перед занятием.' : 'Отметь хотя бы одно движение для разминки, одно силовое упражнение и один спортивный раунд.';
-    return '<div class="page-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')+cameraLink()
+    return '<div class="page-head settings-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')+cameraLink()
+      +'<a class="text-btn check-link" href="#sound">Проверить голоса · 1 мин'+icon('right')+'</a>'
       +(monthly?'<a class="text-btn" href="#goal">Цель · '+C.goals[M.goalOf(state)].short+icon('right')+'</a>'+
         '<p class="subtle">Если убрать знакомое движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':!auto && routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+(group==='bells'?C.bellItems:C.items.filter(i=>i.group===group)).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(auto?'Включить автоплан':'Сохранить выбор')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. В программе на месяц бокс и гири чередуются каждый день.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
@@ -1177,6 +1180,85 @@
       '<select id="probe-complex" aria-label="Комплекс" autocomplete="off">'+options+'</select></h2>'+
       '<div class="probe-volume">'+rounds+'<p class="bell-volume" aria-live="polite">'+bellVolume(task,!rounds)+'</p></div>'+
       bellList(task);
+  }
+
+  let closeSound;
+  function soundPage(focus) {
+    const plan=RoundsTrack.soundCheck, duration=plan.workoutSeconds;
+    main.innerHTML='<section class="probe sound-check"><h1>'+plan.title+'</h1>'+
+      '<p>После первого сигнала заблокируй iPhone боковой кнопкой. Достаточно просто слушать.</p>'+
+      '<div class="sound-player"><div class="section-line"><strong></strong><span role="timer" aria-label="Осталось"></span></div>'+
+        '<div class="player-meter" aria-hidden="true"><div class="player-fill"></div></div>'+
+        '<div class="sound-actions"><button type="button" class="button"></button>'+
+        '<button type="button" class="text-btn" hidden>Остановить</button></div>'+
+        '<p class="form-error" role="alert"></p></div>'+
+      '<ol class="sound-cues">'+
+        '<li><span>00:00</span><div><strong>Голос А · Гири</strong>'+icon('speaker')+'<p>Тяга правой рукой, смена руки, отсчёт и отдых.</p></div></li>'+
+        '<li><span>'+clock(plan.boxingAt)+'</span><div><strong>Голос Б · Бокс</strong>'+icon('speaker')+'<p>Джеб, двойка, блок с ответом, отсчёт и отдых.</p></div></li>'+
+      '</ol><p class="subtle">Дневник и программа не изменятся.</p></section>';
+    const player=main.querySelector('.sound-player'), start=player.querySelector('.button');
+    const stop=player.querySelector('.text-btn'), error=player.querySelector('[role=alert]');
+    const label=player.querySelector('strong'), time=player.querySelector('[role=timer]');
+    const bar=player.querySelector('.player-fill'), rows=main.querySelectorAll('.sound-cues li');
+    let media, mode, started=false;
+    function update() {
+      const active=mode==='running' || mode==='paused';
+      const at=active ? Math.min(duration,media.position()) : mode==='ended' ? duration : 0;
+      time.textContent=clock(Math.ceil(duration-at));
+      bar.style.transform='scaleX('+(at/duration)+')';
+      if (mode==='running') label.textContent=plan.cues.findLast(c=>c.at<=at).label;
+      rows.forEach((row,i)=>{
+        if (active && i===Number(at>=plan.boxingAt)) row.setAttribute('aria-current','step');
+        else row.removeAttribute('aria-current');
+      });
+    }
+    function change(next) {
+      if (next==='running') started=true;
+      mode=next==='paused' && !started?'idle':next;
+      const [status,action]={
+        loading:['До конца','Загружаем голоса…'], idle:['До конца','Начать проверку'],
+        ready:['Нажми для запуска','Включить звук'], starting:['До конца','Запускаем…'],
+        running:['','Пауза'], paused:['На паузе','Продолжить'],
+        ended:['Проверка завершена','Повторить'], stopped:['Остановлено','Начать заново'],
+        error:['Нет звука','Попробовать снова']
+      }[mode];
+      if (['ended','stopped','error'].includes(mode)) {
+        media?.close();
+        media=null;
+      }
+      label.textContent=status;
+      const busy=mode==='loading' || mode==='starting';
+      start.setAttribute('aria-disabled',String(busy));
+      start.innerHTML=busy?action:icon(mode==='running'?'pause':'play')+action;
+      stop.hidden=mode!=='running' && mode!=='paused';
+      error.textContent=mode==='error'?'Не удалось включить запись. Проверь подключение и попробуй снова.':'';
+      update();
+    }
+    function load(play) {
+      started=false;
+      media=RoundsPlayback.open(plan,player,change,update);
+      media.load(true,play,0);
+    }
+    start.onclick=()=>{
+      if (mode==='loading' || mode==='starting') return;
+      if (!media) load(true);
+      else if (mode==='running') media.pause();
+      else media.play();
+    };
+    stop.onclick=()=>{ change('stopped'); start.focus(); };
+    function sync() {
+      if (!document.hidden && media) { media.sync(); update(); }
+    }
+    document.addEventListener('visibilitychange',sync);
+    window.addEventListener('pageshow',sync);
+    closeSound=()=>{
+      document.removeEventListener('visibilitychange',sync);
+      window.removeEventListener('pageshow',sync);
+      media?.close();
+      closeSound=null;
+    };
+    load(false);
+    if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
   }
 
   function cameraPage(focus) {
@@ -2198,6 +2280,7 @@
       +'<label class="field">Что помогло или мешало? <input type="text" name="note" maxlength="160" autocomplete="off" placeholder="Например, к концу терял равновесие"></label></fieldset>'
       +'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
+  const isProbe=v=>v==='camera' || v==='sound';
   const isBellProbe=()=>location.hash==='#camera/bells' || location.hash.startsWith('#camera/bells/');
   function route() {
     const key=location.hash.slice(1);
@@ -2223,11 +2306,17 @@
     link.classList.toggle('month-progress',Boolean(month));
   }
   function render(focus=false) {
+    closeSound?.();
     closePlanDemo();
     view=route();
     if (recording && (!state || activeDay!==recording.date || state.history.some(h=>h.date===activeDay))) recording=false;
     if (!recording) liftRows=cameraRows=undefined;
     nav();
+    if (view==='sound') {
+      document.title=views.sound[0]+' · Раунды';
+      soundPage(focus);
+      return;
+    }
     if (view==='camera') {
       document.title=views.camera[0]+(location.hash==='#camera/boxing'?' · Бокс':isBellProbe()?' · Комплексы':'')+' · Раунды';
       cameraPage(focus);
@@ -2709,14 +2798,14 @@
   });
   window.addEventListener('hashchange',()=>{
     recording=false;
-    if (view==='camera' && route()!=='camera') read();
+    if (isProbe(view) && !isProbe(route())) read();
     if (route()!=='check' || location.hash==='#check/boxing') checkKind=attempt=checked=null;
     render(true);
   });
-  window.addEventListener('storage',e=>{ if(route()!=='camera' && (e.key===dbKey || e.key===null)) {read(); render(); show('Дневник обновлён в другой вкладке.');} });
+  window.addEventListener('storage',e=>{ if(!isProbe(route()) && (e.key===dbKey || e.key===null)) {read(); render(); show('Дневник обновлён в другой вкладке.');} });
   let renderDate=localToday();
   function resume() {
-    if (document.hidden || route()==='camera' || recording || attempt || document.querySelector('.workout-player[open]')) return;
+    if (document.hidden || isProbe(route()) || recording || attempt || document.querySelector('.workout-player[open]')) return;
     const now=localToday();
     const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     if ([...main.querySelectorAll('form input[type=checkbox]')].some(input=>input.checked!==input.defaultChecked)) return;
@@ -2728,7 +2817,7 @@
   }
   document.addEventListener('visibilitychange',resume);
   window.addEventListener('pageshow',e=>{ if(e.persisted) resume(); });
-  // Opening the camera check directly must not create a diary or roll the month.
-  if (route()!=='camera') read();
+  // Direct checks must not create a diary or roll the month.
+  if (!isProbe(route())) read();
   render();
 })();

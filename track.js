@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const sampleRate = 24000, bytesPerSample = 2;
+  const sampleRate = 24000, bytesPerSample = 2, chimeSeconds = 0.18;
   const loading=new Map();
   function once(key,read) {
     if (!loading.has(key)) loading.set(key,read().catch(error=>{loading.delete(key);throw error;}));
@@ -135,8 +135,31 @@
     return {phases, cues, workoutSeconds:at};
   }
 
+  // The entire check, including the silences, plays on the media clock while iOS sleeps.
+  const countdown=(end,prefix='')=>[5,4,3,2,1].map(n=>({
+    at:end-n, clips:[prefix+'count:'+n], label:'Отсчёт · '+n
+  }));
+  const boxingAt=32, duration=60;
+  const soundCheck={
+    kind:'sound', title:'Проверка голосов', workoutSeconds:duration, boxingAt,
+    cues:[
+      {at:0, tone:523, clips:['test:ready'], label:'Заблокируй экран'},
+      {at:5, clips:['bell:right'], label:'Правая рука'},
+      {at:14, clips:['bell:left'], label:'Смена руки'},
+      ...countdown(27),
+      {at:27, tone:523, clips:['rest','time:5'], label:'Отдых'},
+      {at:boxingAt, tone:784, clips:['round:1'], label:'Первый раунд'},
+      {at:35, clips:['coach:jab'], label:'Джеб'},
+      {at:40, clips:['coach:two'], label:'Пробей двойку'},
+      {at:45, clips:['coach:block'], label:'Блок и двойка'},
+      ...countdown(55,'box:'),
+      {at:55, tone:523, clips:['box:rest','box:time:5'], label:'Отдых'},
+      {at:duration-chimeSeconds, tone:988, clips:[], label:'Финиш'}
+    ]
+  };
+
   function tone(frequency) {
-    const samples = new Int16Array(Math.round(sampleRate * 0.18));
+    const samples = new Int16Array(Math.round(sampleRate * chimeSeconds));
     for (let i = 0; i < samples.length; i++) {
       const t = i / sampleRate;
       const envelope = Math.min(1, t / 0.01) * Math.exp(-t * 26);
@@ -194,8 +217,9 @@
 
   async function prepare(plan, {voiceEnabled = true, signal} = {}) {
     signal?.throwIfAborted();
-    const {phases, cues, workoutSeconds} = timeline(plan);
-    const voice = voiceEnabled ? await preload() : null;
+    const check=plan.kind===soundCheck.kind;
+    const {phases, cues, workoutSeconds} = check ? soundCheck : timeline(plan);
+    const voice = check || voiceEnabled ? await preload(check) : null;
     signal?.throwIfAborted();
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
@@ -308,5 +332,5 @@
     return {play,round};
   }
 
-  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice, clipsFor, boxingPhase, announcement};
+  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice, clipsFor, boxingPhase, announcement, soundCheck};
 })();
