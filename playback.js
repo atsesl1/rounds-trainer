@@ -4,11 +4,12 @@
   // Keep the plan shown on the home screen ready for Safari's user-initiated play().
   let cached;
   function prepare(plan, voiceEnabled) {
-    const key = JSON.stringify([voiceEnabled, plan.kind, plan.date, plan.reduced, plan.transition, plan.afterTest, plan.liftBreaks, plan.blocks]);
+    const coach=voiceEnabled && plan.kind!=='sound' ? RoundsTrack.workoutCoach?.(plan) : undefined;
+    const key = JSON.stringify([voiceEnabled, coach, plan.kind, plan.date, plan.reduced, plan.transition, plan.afterTest, plan.liftBreaks, plan.blocks]);
     if (cached?.key === key) return cached;
     const entry = {key};
     cached = entry;
-    entry.promise = RoundsTrack.prepare(plan, {voiceEnabled}).then(track => {
+    entry.promise = RoundsTrack.prepare(plan, {voiceEnabled,coach}).then(track => {
       entry.track = track;
       return track;
     }).catch(error => {

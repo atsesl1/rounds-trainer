@@ -2,6 +2,46 @@
   'use strict';
 
   const sampleRate = 24000, bytesPerSample = 2, chimeSeconds = 0.18;
+  const coachKey='rounds.coaches.v1';
+  const defaults={mode:'separate',strength:'A',boxing:'B',all:'A'};
+  let choices;
+  function coaches() {
+    if (!choices) {
+      choices={...defaults};
+      try {
+        const saved=JSON.parse(localStorage.getItem(coachKey));
+        if (saved?.mode==='all') choices.mode='all';
+        for (const key of ['strength','boxing','all']) {
+          if (['A','B'].includes(saved?.[key])) choices[key]=saved[key];
+        }
+      } catch { /* Storage is optional. */ }
+    }
+    return {...choices};
+  }
+  function chooseCoach(field,value) {
+    const valid=field==='mode' ? ['separate','all'].includes(value) :
+      ['strength','boxing','all'].includes(field) && ['A','B'].includes(value);
+    if (!valid) return false;
+    choices={...coaches(),[field]:value};
+    return saveCoaches();
+  }
+  function saveCoaches() {
+    try { localStorage.setItem(coachKey,JSON.stringify(coaches())); return true; }
+    catch { return false; } // The choice still works for this page.
+  }
+  function speaker(boxing) {
+    const current=coaches();
+    return current.mode==='all' ? current.all : boxing ? current.boxing : current.strength;
+  }
+
+  // A mixed workout keeps its day's coach, including camera feedback and recovery.
+  function boxingWorkout(plan) {
+    if (plan.kind==='boxing' || plan.kind==='strength') return plan.kind==='boxing';
+    const groups=plan.blocks.map(b=>RoundsCatalog.items.find(i=>i.id===b.id)?.group);
+    return groups.includes('sport') && !groups.includes('strength');
+  }
+  const workoutCoach=plan=>speaker(boxingWorkout(plan));
+
   const loading=new Map();
   function once(key,read) {
     if (!loading.has(key)) loading.set(key,read().catch(error=>{loading.delete(key);throw error;}));
@@ -28,6 +68,9 @@
       !brief && index.lifts ? preload(true) : null
     ]);
     if (index.sampleRate !== sampleRate || pcm.size % bytesPerSample !== 0) throw Error('Неподдерживаемый формат голоса.');
+    return unpack(pcm,entries,extra);
+  }
+  function unpack(pcm,entries,extra) {
     const voice = new Map(extra);
     for (const [key, [start, length]] of entries) {
       if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length <= 0 ||
@@ -69,13 +112,22 @@
     return [...clips, ...dose];
   }
 
-  // Mixed sessions change coach with the exercise. Warm-up and finish belong to the day.
-  function boxingPhase(plan,item) {
-    return !item || item.group==='warmup' ? plan.kind==='boxing' : item.group==='sport';
+  // Shared lines already have two takes in the original file. Only fetch the
+  // additional recordings when this speaker needs a line from the other sport.
+  async function additional(coach,keys) {
+    const alternatives=(await voiceIndex()).alternates?.[coach];
+    if (!alternatives || (keys && !keys.some(k=>Object.hasOwn(alternatives,k)))) return null;
+    return once(coach,async()=>unpack(await read('coach-'+coach.toLowerCase()+'.pcm'),Object.entries(alternatives)));
   }
-
-  function recording(voice,key,boxing) {
-    return voice.get(boxing && voice.has('box:'+key) ? 'box:'+key : key);
+  // Live tests and timed circuits need the first instruction as soon as the user starts.
+  async function preloadCoach(kind,brief=false) {
+    const boxing=kind==='boxing', coach=speaker(boxing);
+    const alternate=coach!==(boxing?'B':'A');
+    await Promise.all([preload(brief && !boxing && !alternate),alternate && additional(coach)]);
+  }
+  async function recording(base,keys,coach) {
+    const [voice,extra]=await Promise.all([base,additional(coach,keys)]);
+    return key=>extra?.get(key) || (coach==='B' && voice.get('box:'+key)) || voice.get(key);
   }
 
   function announcement(phase,block,item,seconds) {
@@ -109,8 +161,7 @@
       if (!Number.isSafeInteger(phase.seconds) || phase.seconds <= 0 || at + phase.seconds > 1805)
         throw Error('Проверь длительность тренировки.');
       const item = items.get(phase.id), block = blocks.get(phase.id);
-      const boxing=boxingPhase(plan,item);
-      const boundary = {at, boxing, tone: phase.kind === 'work' ? 784 : 523, clips:announcement(phase, block, item)};
+      const boundary = {at, tone: phase.kind === 'work' ? 784 : 523, clips:announcement(phase, block, item)};
       cues.push(boundary);
       for (const event of phase.coaching?.events || []) {
         cues.push({at:at+event.at, clips:['coach:'+event.key]});
@@ -121,7 +172,7 @@
       if (phase.pace) {
         for (const {at:offset, clip} of model.paceChanges) {
           if (offset >= phase.seconds) break;
-          cues.push({at:at + offset, boxing, clips:clip === 'faster' ? [clip, 'time:15'] : [clip]});
+          cues.push({at:at + offset, clips:clip === 'faster' ? [clip, 'time:15'] : [clip]});
         }
       }
       for (let seconds = Math.min(5, phase.seconds); seconds >= 1; seconds--) {
@@ -129,11 +180,11 @@
         const time = at + phase.seconds - seconds;
         const clips = ['count:' + seconds];
         if (time === at) boundary.clips = clips;
-        else cues.push({at:time, boxing, clips});
+        else cues.push({at:time, clips});
       }
       at += phase.seconds;
     }
-    cues.push({at, boxing:boxingPhase(plan), tone:988, clips:['finish']});
+    cues.push({at, tone:988, clips:['finish']});
     cues.sort((a, b) => a.at - b.at);
     return {phases, cues, workoutSeconds:at};
   }
@@ -206,7 +257,7 @@
       padTo(Math.round(cue.at * sampleRate));
       const clips = cue.tone ? [tones.get(cue.tone)] : [];
       if (voice) for (const key of cue.clips) {
-        const clip = recording(voice,key,cue.boxing);
+        const clip = voice(key);
         if (!clip) throw Error('Отсутствует запись подсказки: ' + key);
         clips.push(clip);
       }
@@ -223,21 +274,30 @@
     return new Blob([wavHeader(written * bytesPerSample), ...parts], {type:'audio/wav'});
   }
 
-  async function prepare(plan, {voiceEnabled = true, signal} = {}) {
+  async function prepare(plan, {voiceEnabled = true, signal, coach} = {}) {
     signal?.throwIfAborted();
     const check=plan.kind===soundCheck.kind;
     const {phases, cues, workoutSeconds} = check ? soundCheck : timeline(plan);
-    const voice = check ? await checkVoice() : voiceEnabled ? await preload() : null;
+    let voice;
+    if (check) {
+      const comparison=await checkVoice();
+      voice=key=>comparison.get(key);
+    } else if (voiceEnabled) {
+      const selected=coach || workoutCoach(plan);
+      voice=await recording(preload(),cues.flatMap(c=>c.clips),selected);
+    }
     signal?.throwIfAborted();
     return {blob:render(cues, voice), phases, workoutSeconds};
   }
 
   async function clipsFor(context,keys,recordings,boxing=false) {
-    const lifts=!recordings && !boxing && (await voiceIndex()).lifts;
-    const voice=recordings || await preload(!!lifts && keys.every(k=>Object.hasOwn(lifts,k)));
+    const coach=speaker(boxing);
+    const lifts=!recordings && coach==='A' && (await voiceIndex()).lifts;
+    const voice=recordings || preload(!!lifts && keys.every(k=>Object.hasOwn(lifts,k)));
+    const clipFor=await recording(voice,keys,coach);
     const buffers=new Map();
     await Promise.all(keys.map(async key=>{
-      const clip=typeof key==='number' ? tone(key) : recording(voice,key,boxing);
+      const clip=typeof key==='number' ? tone(key) : clipFor(key);
       if (!clip) throw Error('Отсутствует запись подсказки: '+key);
       const samples=new Int16Array(await clip.arrayBuffer());
       const buffer=context.createBuffer(1,samples.length,sampleRate);
@@ -258,19 +318,19 @@
 
   // Only use recorded advice in the quiet part of a rest, after the next
   // assignment and before the countdown. Seeking must also stop queued clips.
-  async function restVoice(context,reportPairs=false,weighted=false,boxing=true) {
+  async function restVoice(context,reportPairs=false,weighted=false,boxing=true,mainBoxing=boxing && !weighted) {
     const prompts={guard:'coach:guard',order:'coach:react',pace:'coach:steady'};
     const keys=boxing ? Object.values(prompts) : [];
     if (boxing && reportPairs) {
       for (let i=1;i<=8;i++) keys.push('round:'+i);
       for (let i=1;i<=60;i++) keys.push('pairs:'+i);
     }
-    const clips=await preload(weighted && !boxing);
+    const clips=await preload(weighted && !boxing && speaker(mainBoxing)==='A');
     if (weighted) {
       for (let i=1;i<=20;i++) keys.push('reps:'+i);
       keys.push('rest','per-side','time:120',...[...clips.keys()].filter(k=>k.startsWith('lift:')));
     }
-    const play=await clipsFor(context,keys,clips);
+    const play=await clipsFor(context,keys,clips,mainBoxing);
     let nodes=[];
     function stop() { for (const node of nodes) node.stop(); nodes=[]; }
     function advise(issue,row) {
@@ -340,5 +400,6 @@
     return {play,round};
   }
 
-  globalThis.RoundsTrack = {prepare, preload, paceVoice, restVoice, clipsFor, boxingPhase, announcement, soundCheck};
+  globalThis.RoundsTrack = {prepare, preload, preloadCoach, paceVoice, restVoice, clipsFor, boxingWorkout, workoutCoach,
+    coaches, chooseCoach, saveCoaches, announcement, soundCheck};
 })();

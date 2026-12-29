@@ -502,7 +502,7 @@
       '<p>Все паузы входят во время. Учитывай только чистые повторы. Без камеры отмечай круг кнопкой, когда поставишь гири на пол.</p>'+
       '<p class="subtle">Оставь приложение открытым. При боли, головокружении или потере контроля остановись.</p>'+
       '<details class="sources"><summary>Как выполнять комплекс '+icon('down')+'</summary>'+bellSource(t)+'</details>';
-    if (canStart) RoundsTrack.preload().catch(()=>{});
+    if (canStart) RoundsTrack.preloadCoach('strength').catch(()=>{});
     const options=canStart?'<a class="text-btn" href="#bells">Выбрать другой комплекс '+icon('right')+'</a>':'';
     const body=doneToday ? '<p>'+esc(p.title)+'</p>'+bellEntry(entry)+next+controls+brief+
       '<details class="sources"><summary>План занятия '+icon('down')+'</summary>'+details+'</details>':
@@ -650,7 +650,7 @@
     const groups = [['strength','Силовые упражнения'],['bells','Для комплексов на время'],['sport','Спортивные раунды без веса'],['warmup','Разминка']];
     const hint = monthly ? 'Отметь знакомые движения. Остальные можно подтвердить перед занятием.' : 'Отметь хотя бы одно движение для разминки, одно силовое упражнение и один спортивный раунд.';
     return '<div class="page-head settings-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')+cameraLink()
-      +'<a class="text-btn check-link" href="#sound">Проверить голоса · 1 мин'+icon('right')+'</a>'
+      +'<a class="text-btn check-link" href="#sound">Проверить и выбрать голос · 1 мин'+icon('right')+'</a>'
       +(monthly?'<a class="text-btn" href="#goal">Цель · '+C.goals[M.goalOf(state)].short+icon('right')+'</a>'+
         '<p class="subtle">Если убрать знакомое движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':!auto && routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+(group==='bells'?C.bellItems:C.items.filter(i=>i.group===group)).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(auto?'Включить автоплан':'Сохранить выбор')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. В программе на месяц бокс и гири чередуются каждый день.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
@@ -1182,20 +1182,61 @@
       bellList(task);
   }
 
-  let closeSound;
+  let closeSound, coachSaved;
   function soundPage(focus) {
     const plan=RoundsTrack.soundCheck, duration=plan.workoutSeconds;
+    const prefs=RoundsTrack.coaches();
+    const names={A:'А · Спокойный',B:'Б · Энергичный'};
+    function choice(name,title,labels=names) {
+      return '<fieldset class="options-list" data-coach="'+name+'"><legend>'+title+'</legend><div class="fit-choices">'+
+        Object.entries(labels).map(([value,label])=>'<label><input type="radio" autocomplete="off" name="'+name+'" value="'+value+'"'+
+          (prefs[name]===value?' checked':'')+'>'+label+'</label>').join('')+'</div></fieldset>';
+    }
     main.innerHTML='<section class="probe sound-check"><h1>'+plan.title+'</h1>'+
-      '<p>После первого сигнала заблокируй iPhone боковой кнопкой. Достаточно просто слушать.</p>'+
+      '<p class="sound-guide">После первого сигнала заблокируй iPhone боковой кнопкой. Достаточно просто слушать.</p>'+
       '<div class="sound-player"><div class="section-line"><strong></strong><span role="timer" aria-label="Осталось"></span></div>'+
         '<div class="player-meter" aria-hidden="true"><div class="player-fill"></div></div>'+
         '<div class="sound-actions"><button type="button" class="button"></button>'+
         '<button type="button" class="text-btn" hidden>Остановить</button></div>'+
         '<p class="form-error" role="alert"></p></div>'+
       '<ol class="sound-cues">'+
-        '<li><span>00:00</span><div><strong>Голос А · Гири</strong>'+icon('speaker')+'<p>Тяга правой рукой, смена руки, отсчёт и отдых.</p></div></li>'+
-        '<li><span>'+clock(plan.boxingAt)+'</span><div><strong>Голос Б · Бокс</strong>'+icon('speaker')+'<p>Джеб, двойка, блок с ответом, отсчёт и отдых.</p></div></li>'+
-      '</ol><p class="subtle">Дневник и программа не изменятся.</p></section>';
+        '<li><span>00:00</span><div><strong>Голос '+names.A+'</strong>'+icon('speaker')+'<p>Тяга правой рукой, смена руки, отсчёт и отдых.</p></div></li>'+
+        '<li><span>'+clock(plan.boxingAt)+'</span><div><strong>Голос '+names.B+'</strong>'+icon('speaker')+'<p>Джеб, двойка, блок с ответом, отсчёт и отдых.</p></div></li>'+
+      '</ol><p class="subtle">Дневник и программа не изменятся.</p>'+
+      '<section class="coach-choice" aria-label="Голос тренера">'+
+        choice('mode','Голос на тренировках',{separate:'По видам',all:'Один для всех'})+
+        choice('boxing','Бокс')+choice('strength','Гири и гантели')+choice('all','Все тренировки')+
+        '<p class="coach-mixed">В смешанной тренировке голос основного занятия звучит до конца.</p>'+
+        '<p class="subtle" role="status">Выбор сохраняется на этом устройстве.</p>'+
+        '<button type="button" class="text-btn" hidden>Сохранить ещё раз</button>'+
+      '</section></section>';
+    const picker=main.querySelector('.coach-choice');
+    function showChoices(mode) {
+      picker.querySelector('[data-coach=all]').hidden=mode!=='all';
+      for (const element of picker.querySelectorAll('[data-coach=boxing], [data-coach=strength], .coach-mixed')) {
+        element.hidden=mode==='all';
+      }
+    }
+    const retry=picker.querySelector('button');
+    function savedStatus(saved) {
+      coachSaved=saved;
+      retry.hidden=saved;
+      const note=picker.querySelector('[role=status]');
+      note.classList.toggle('form-error',!saved);
+      note.textContent=saved?'Выбор сохранён на этом устройстве.':
+        'Выбор действует до перезагрузки страницы. Разреши хранение данных и попробуй снова.';
+    }
+    showChoices(prefs.mode);
+    if (coachSaved===false) savedStatus(false);
+    retry.onclick=()=>{
+      savedStatus(RoundsTrack.saveCoaches());
+      if (coachSaved) picker.querySelector('input:checked').focus({preventScroll:true});
+    };
+    picker.onchange=event=>{
+      const {name,value}=event.target;
+      if (name==='mode') showChoices(value);
+      savedStatus(RoundsTrack.chooseCoach(name,value));
+    };
     const player=main.querySelector('.sound-player'), start=player.querySelector('.button');
     const stop=player.querySelector('.text-btn'), error=player.querySelector('[role=alert]');
     const label=player.querySelector('strong'), time=player.querySelector('[role=timer]');
@@ -1231,6 +1272,8 @@
       start.setAttribute('aria-disabled',String(busy));
       start.innerHTML=busy?action:icon(mode==='running'?'pause':'play')+action;
       stop.hidden=mode!=='running' && mode!=='paused';
+      main.querySelector('.sound-cues').hidden=main.querySelector('.sound-guide').hidden=mode==='ended';
+      start.classList.toggle('secondary',mode==='ended');
       error.textContent=mode==='error'?'Не удалось включить запись. Проверь подключение и попробуй снова.':'';
       update();
     }
@@ -1320,7 +1363,7 @@
       }
       if (task) {
         const sound=soundCues();
-        RoundsTrack.preload().catch(()=>{});
+        RoundsTrack.preloadCoach('strength').catch(()=>{});
         RoundsCamera.setup('Начать пробу',camera=>RoundsPlayer.bellWorkout(task,sound,finish,camera),task.moves,task,sound);
       } else RoundsCamera.setup('Начать пробу',finish,[id],{...probe,sound:soundCues});
     }
@@ -1698,7 +1741,7 @@
     closePlanDemo();
     if (!main.querySelector('.camera-toggle[aria-checked=true]')) return run();
     if (workout?.blocks.some(b=>RoundsLifting.kind(b.id))) RoundsPlayer.prime({...workout,liftBreaks:true});
-    RoundsCamera.setup(label,run,ids);
+    RoundsCamera.setup(label,run,ids,undefined,undefined,workout && RoundsTrack.boxingWorkout(workout));
   }
   function cameraReport(rows,open=false) {
     if (!rows?.length) return '';
@@ -2328,7 +2371,8 @@
     if (recording && liftRows?.length) main.querySelectorAll('.result-row').forEach(reviewSets);
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
     if (view==='check' || view==='max-test') {
-      RoundsTrack.preload(!!main.querySelector('#check-start[data-kind=strength]')).catch(()=>{});
+      const kind=main.querySelector('#check-start')?.dataset.kind;
+      RoundsTrack.preloadCoach(kind || 'strength',kind==='strength').catch(()=>{});
     }
     if (view==='max-test' || view==='max-results') {
       const form=document.getElementById('trial-form');

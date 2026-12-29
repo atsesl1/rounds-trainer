@@ -463,6 +463,16 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .sound-cues p { margin-top: 4px; color: var(--muted) }
 .sound-cues .icon { margin-inline-start: 8px; visibility: hidden }
 .sound-cues [aria-current] .icon { color: var(--accent); visibility: visible }
+.coach-choice { padding-top: 16px; border-top: 1px solid var(--line) }
+.coach-choice .options-list + .options-list { margin-top: 12px }
+.coach-choice .fit-choices { grid-template-columns: repeat(auto-fit,minmax(min(100%,9.25rem),1fr)) }
+.coach-choice .fit-choices label { padding-block: 6px }
+/* WebKit can move radio focus with the arrow keys without matching :focus-visible. */
+.coach-choice input:focus { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 50% }
+.coach-choice p { margin-top: 12px; font-size: .9375rem }
+@media (hover: hover) {
+  .coach-choice label:hover { color: var(--accent) }
+}
 .probe-nav, .sport-choice { display: flex; gap: 6px 20px; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line) }
 .sport-choice { margin-block: -10px 16px }
 .sport-choice span { margin-inline-start: auto; padding-block: 6px }
@@ -516,6 +526,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .probe .is-left-side video { transform: scaleX(-1) }
 .probe .fit-choices { margin: 0 }
 .probe .options-list legend { font-size: 1rem; margin: 0 }
+.coach-choice [data-coach=mode] legend { font-size: 1.25rem; letter-spacing: -.025em }
 .probe-duration { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 1rem }
 .probe-duration select { width: auto; max-width: 100% }
 .probe .choice { border: 0; padding-block: 6px; min-height: 44px }

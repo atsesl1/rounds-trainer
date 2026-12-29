@@ -104,16 +104,17 @@
       notice.hidden = !message;
     }
 
-    function say(text, expiresAt, keys, item=items.get(phases[index].id)) {
+    const boxing=RoundsTrack.boxingWorkout(plan);
+    function say(text, expiresAt, keys) {
       if (!voiceToggle.checked) return;
       speechOnReturn = document.hidden;
-      voice.speak(text, expiresAt, keys, RoundsTrack.boxingPhase(plan,item));
+      voice.speak(text, expiresAt, keys, boxing);
     }
 
     function announce(phase, seconds) {
       const item=items.get(phase?.id), block=blocks.get(phase?.id);
       const keys=RoundsTrack.announcement(phase,block,item,seconds);
-      say(RoundsModel.phaseAnnouncement(phase,item,block,seconds),undefined,keys,item || null);
+      say(RoundsModel.phaseAnnouncement(phase,item,block,seconds),undefined,keys);
     }
 
     function repeatCue() {

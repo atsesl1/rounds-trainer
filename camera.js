@@ -181,7 +181,7 @@
     host.append(form);
   }
 
-  function setup(buttonText,run,ids=[],probe,circuitSound) {
+  function setup(buttonText,run,ids=[],probe,circuitSound,mainBoxing) {
     if (document.querySelector('.workout-player[open]')) return;
     // Circuit checks use the workout player after framing. Other probes stay in this dialog.
     const inlineProbe=probe && !circuitSound;
@@ -299,7 +299,7 @@
         dialog.classList.add('camera-error');
         start.disabled=false;
         start.textContent='Попробовать снова';
-        start.onclick=()=>{ cancel(true); setup(buttonText,run,ids,probe,circuitSound); };
+        start.onclick=()=>{ cancel(true); setup(buttonText,run,ids,probe,circuitSound,mainBoxing); };
         tell('error','Камера недоступна',reason || 'Проверь доступ к камере и попробуй снова.');
       } else {
         monitor.replaceChildren('Камера выключена');
@@ -464,8 +464,8 @@
         stream=media;
         // Start the compact voice download alongside the pose model, before
         // a user who is already warm can complete the first short set.
-        if (weighted && !punches && !inlineProbe) RoundsTrack.preload(true).catch(()=>{});
-        if (probe?.coaching) RoundsTrack.preload().catch(()=>{});
+        if (weighted && !punches && !inlineProbe) RoundsTrack.preloadCoach(mainBoxing?'boxing':'strength',true).catch(()=>{});
+        if (probe?.coaching) RoundsTrack.preloadCoach('boxing').catch(()=>{});
         // A slow first download must not consume the time spent granting access.
         clearTimeout(timer);
         timer=setTimeout(()=>fail(probe?'Загрузка модели прервалась. Проверь интернет.':'Загрузка модели прервалась. Проверь интернет или продолжи вручную.'),180000);
@@ -530,7 +530,7 @@
         context=audio || new Context();
         ownsAudio=!audio;
         context.resume().catch(()=>{});
-        RoundsTrack.restVoice(context,ownsAudio,weighted,punches).then(v=>{if (!closed) feedback=v;}).catch(()=>{});
+        RoundsTrack.restVoice(context,ownsAudio,weighted,punches,mainBoxing).then(v=>{if (!closed) feedback=v;}).catch(()=>{});
       } catch { /* The same advice remains visible during the break. */ }
     }
 
