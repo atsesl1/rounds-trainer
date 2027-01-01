@@ -33,13 +33,16 @@
     let signal = null, stopped = false;
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     const movie = film => './technique/box-' + film + '.mp4';
+    const rival = () => signal?.film.startsWith('rival');
+    const single = () => rival() && signal.film!=='rivalReady';
+    const viewLabel = () => rival() ? 'Смотреть соперника' : 'Смотреть технику';
     // One phase sequence can repeat within a film (loaded marches, boxing).
     const cycle = sequence ? sequence[sequence.length-1][0] : 90;
     let steps = [], active = -1;
     const instruction = () => steps.length ? steps.map(([,word])=>word).join(', ') + '. ' + tip : tip;
 
     function showSteps(film) {
-      steps = sequence || RoundsCatalog.coach.steps[film] || [];
+      steps = sequence || RoundsCatalog.coach.steps[film] || RoundsCatalog.coach.rivalSteps[film] || [];
       active = -1;
       strip.innerHTML = steps.map(([,word])=>practice
         ? '<span><button type="button">'+word+'</button></span>'
@@ -138,7 +141,7 @@
         if (closed || owner !== request || error.name === 'AbortError') return;
         if (error.name === 'NotAllowedError') {
           stopped = true;
-          label('Смотреть технику', 'Смотреть');
+          label(viewLabel(), 'Смотреть');
         }
         else failed();
       });
@@ -148,9 +151,10 @@
     function align() {
       if (!phaseTime || (!signal && !sequence) || reduced() || stopped || signal?.film === 'stance') return;
       if (!Number.isFinite(video.duration) || !video.duration) return;
-      const target = Math.max(0, phaseTime() - (signal?.at || 0)) % video.duration;
+      const time = Math.max(0, phaseTime() - (signal?.at || 0));
+      const target = single() ? Math.min(time,video.duration) : time % video.duration;
       const delta = Math.abs(video.currentTime - target);
-      if (!video.seeking && delta > .12 && video.duration - delta > .12) video.currentTime = target;
+      if (!video.seeking && delta > .12 && (single() || video.duration - delta > .12)) video.currentTime = target;
     }
 
     function release(v) {
@@ -183,7 +187,7 @@
       if (changed) {
         ++request;
         source = movie(next.film);
-        name = next.film === 'stance' ? 'Боксёрская стойка' : title;
+        name = next.film === 'rivalReady' ? 'Соперник в стойке' : next.film === 'stance' ? 'Боксёрская стойка' : title;
         tip = name + '. Оранжевая перчатка на левой руке, синяя на правой.';
         showSteps(next.film);
         description.classList.add('sr-only');
@@ -194,14 +198,22 @@
           queued = null;
           listen();
         }
+        // A single cue must never trigger a second attack. Guard and demonstrations loop.
+        video.loop = !reduced() && !single();
+        button.classList.toggle('is-rival',!!rival());
+        if (rival()) video.removeAttribute('poster');
+        else video.poster = base+'.jpg';
         if (stopped || reduced()) {
           // Do not leave a frozen frame of the previous command on screen.
-          if (video.hasAttribute('src')) { video.removeAttribute('src'); video.load(); }
-          label('Смотреть технику', 'Смотреть');
+          if (rival()) {
+            video.preload='auto';
+            video.src=source+'#t=0.1';
+          } else if (video.hasAttribute('src')) { video.removeAttribute('src'); video.load(); }
+          label(viewLabel(), 'Смотреть');
         } else play(true);
       } else if (!stopped && !reduced() && !video.error) {
         align();
-        if (video.paused) play(true);
+        if (video.paused && !(single() && video.ended)) play(true);
       }
       prepare(next.prepare);
     }

@@ -270,10 +270,16 @@ globalThis.RoundsCatalog = {
       keepGuard:'Держи защиту', stepJab:'Короткий шаг и джеб', guardSide:'Закройся и уйди в сторону',
       reset:'Вернись в стойку', parry:'Закройся и ответь джебом',
     },
-    // Only the athlete's actions have films. Opponent cues never give away a response.
+    // A front view belongs to the situation. Only the separate reply shows the athlete.
     films:{
+      rivalReady:'rivalReady', incomingJab:'rivalIncomingJab', incomingTwo:'rivalIncomingTwo',
+      flurry:'rivalFlurry', closes:'rivalCloses', rush:'rivalRush', follows:'rivalFollows',
+      retreats:'rivalRetreats', stops:'rivalStops', ropes:'rivalRopes', leftOpen:'rivalLeftOpen',
+      rightOpen:'rivalRightOpen', openSide:'rivalOpenSide', counters:'rivalCounters', covers:'rivalCovers',
+      misses:'rivalMisses', fake:'rivalFake', waits:'rivalWaits', comesBack:'rivalComesBack',
       keepGuard:'stance', reset:'reset', back:'back', angle:'angle', guardSide:'guardSide',
-      stepJab:'stepJab', doubleJab:'doubleJab', left:'left', right:'right', side:'left',
+      // The diagonal retreat in openSide clears the viewer's right-hand side.
+      stepJab:'stepJab', doubleJab:'doubleJab', left:'left', right:'right', side:'right',
       parry:'parry', cover:'cover', two:'two', jab:'jab',
       slipL:'slipL', slipR:'slipR', reply:'two', three:'three', four:'four', escape:'escape',
       change:'change', returnL:'returnL', returnR:'returnR', block:'block', burst:'burst', steady:'two',
@@ -301,13 +307,24 @@ globalThis.RoundsCatalog = {
       parry:[[33,'Блок'],[63,'Джеб']],
       change:[[39,'Влево'],[63,'Вправо']],
     },
+    // These describe the opponent's hands, never the requested response.
+    rivalSteps:{
+      rivalIncomingJab:[[29,'Джеб'],[46,'В защиту']],
+      rivalIncomingTwo:[[31,'Джеб'],[56,'Правый']],
+      rivalFlurry:[[24,'Джеб'],[39,'Правый'],[55,'Левый'],[71,'Правый']],
+      rivalCounters:[[32,'Уклон'],[58,'Правый']],
+      rivalCovers:[[55,'Блок'],[74,'В стойку']],
+      rivalMisses:[[33,'Правый'],[46,'Мимо']],
+      rivalFake:[[23,'Финт'],[34,'В защиту']],
+      rivalComesBack:[[24,'Шаг'],[47,'Джеб'],[72,'Правый']],
+    },
     // Each frame is the clearest pose for its label, in order, at the same 30 fps.
     practice:{
       two:{title:'Двойка', frames:[22,50]},
       block:{title:'С блоком', frames:[19,44,67]},
       returnL:{title:'С уклоном', frames:[19,44,67]},
     },
-    // Each line pairs an imagined event with one possible response for the guided stage.
+    // Each line pairs a situation with one possible response for the guided stage.
     scenes:{
       pressure:[['closes','back'],['rush','angle'],['follows','guardSide']],
       distance:[['retreats','stepJab'],['stops','doubleJab'],['closes','back']],

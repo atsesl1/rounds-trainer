@@ -83,7 +83,7 @@
     const previousTheme = theme?.content;
     const dialog = document.createElement('dialog');
     dialog.className = 'workout-player';
-    dialog.setAttribute('aria-label', 'Таймер тренировки');
+    dialog.setAttribute('aria-label', plan.rehearsal ? 'Пробный раунд с соперником' : 'Таймер тренировки');
     dialog.innerHTML = `<div class="player-screen">
       <div class="player-readout">
         <div class="player-heading"><strong class="player-phase"></strong><span class="player-count"></span></div>
@@ -129,6 +129,7 @@
     const action = primary.querySelector('span');
     const fill = element('fill'), prev = element('prev'), forward = element('forward');
     const leave = element('leave'), sound = element('sound');
+    if (plan.rehearsal) leave.textContent='Выйти из пробы';
     const playbackNote = element('playback'), foreground = element('foreground');
     const voiceToggle = element('voice'), notice = element('voice-notice'), retry = element('retry');
     let index = 0, mode = 'idle', timeout, pausedAt = from*1000, startedAt, speechOnReturn = false;
@@ -212,13 +213,15 @@
     }
     voiceToggle.onchange = () => {
       camera?.pause();
-      voiceEnabled = voiceToggle.checked;
-      try { localStorage.setItem(voiceKey, voiceEnabled ? 'on' : 'off'); } catch { /* The choice still applies in this tab. */ }
+      if (!plan.rehearsal) {
+        voiceEnabled = voiceToggle.checked;
+        try { localStorage.setItem(voiceKey, voiceEnabled ? 'on' : 'off'); } catch { /* The choice still applies in this tab. */ }
+      }
       if (media) {
-        media.load(voiceEnabled, mode === 'running', media.position());
+        media.load(voiceToggle.checked, mode === 'running', media.position());
         return;
       }
-      if (voiceEnabled) repeatCue();
+      if (voiceToggle.checked) repeatCue();
       else { voice.stop(); voiceStatus(''); }
     };
     retry.onclick = repeatCue;
@@ -302,7 +305,7 @@
         dose.textContent='На подготовку ещё '+after.seconds+' с';
       }
       next.hidden = !working;
-      next.querySelector('strong').textContent = !after ? 'Завершение тренировки'
+      next.querySelector('strong').textContent = !after ? (plan.rehearsal?'Конец пробы':'Завершение тренировки')
         : after.id !== phase.id ? items.get(after.id).name : label(after);
       next.lastElementChild.textContent = after ? (after.kind === 'transition' ? 'Переход ' : '') + clock(after.seconds) : '';
       if (!working && technique.contains(document.activeElement)) primary.focus({preventScroll:true});
@@ -370,13 +373,22 @@
       dose.textContent = '';
       if (camera?.rows.size) dose.textContent='Разбор по раундам доступен при записи результата.';
       if (camera?.sets.size) dose.textContent='Проверь счёт камеры при записи результата.';
+      if (plan.rehearsal) {
+        exercise.textContent='Пробный раунд завершён';
+        dose.textContent='Дневник и программа не изменились.';
+        const row=camera?.rows.get(1);
+        if (row) {
+          cameraResult.textContent=[RoundsCamera.line(row),RoundsCamera.detail(row),RoundsCamera.tip(row)].join('\n');
+          cameraResult.hidden=false;
+        } else if (camera) dose.textContent+=' Камере не хватило данных для разбора.';
+      }
       sideText.textContent = '';
       timer.textContent = clock(0);
       prev.hidden = forward.hidden = true;
       next.hidden = sound.hidden = playbackNote.hidden = foreground.hidden = true;
       element('voice-label').hidden = notice.hidden = true;
       element('voice-options').hidden = !onRecord;
-      action.textContent = onRecord ? 'Записать результат' : 'К плану';
+      action.textContent = onRecord ? 'Записать результат' : plan.rehearsal ? 'К выбору раунда' : 'К плану';
       primary.disabled = false;
       leave.textContent = 'К плану';
       leave.hidden = !onRecord;
@@ -459,6 +471,19 @@
       if (signal) {
         const title = cue || signal.demoTitle || phase.coaching.title;
         if (exercise.textContent!==title) exercise.textContent = title;
+        if (phase.coaching.response && mode==='running') {
+          const role = signal.film==='rivalReady' ? (signal.demoTitle?'Свободный бой с тенью':'Следи за соперником')
+            : signal.film.startsWith('rival') ? 'Действие соперника' : 'Твой ответ';
+          if (dose.textContent!==role) dose.textContent=role;
+          if (plan.rehearsal) {
+            const {response,events}=phase.coaching;
+            const i=events.findIndex(e=>e.at>phase.seconds-seconds);
+            const upcoming = i===-1 ? 'Конец пробы' : response==='guided' && i%2 ? 'Подсказка тренера' :
+              'Ситуация '+(response==='guided'?i/2+1:i+1)+' из '+(response==='guided'?events.length/2:events.length);
+            const label=next.querySelector('strong');
+            if (label.textContent!==upcoming) label.textContent=upcoming;
+          }
+        }
         if (mode==='running' && !document.hidden) {
           demo.sync(signal, title);
         }
@@ -535,6 +560,7 @@
       speechOnReturn = mode === 'running' && voiceToggle.checked;
       voice.stop();
     }
+    function exitRehearsal() { close(false); }
     function close(record) {
       if (mode === 'closed') return;
       mode = 'closed';
@@ -546,6 +572,7 @@
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pageshow', visibility);
       window.removeEventListener('pagehide', leavePage);
+      window.removeEventListener('hashchange',exitRehearsal);
       demo?.close();
       media?.close();
       voice.close();
@@ -562,7 +589,7 @@
     primary.onclick = () => {
       if (mode === 'finished') return close(true);
       if (mode === 'running') return pause();
-      if (mode === 'error') return media.load(voiceEnabled, true, media.position());
+      if (mode === 'error') return media.load(voiceToggle.checked, true, media.position());
       if (media) return media.play();
       startForeground();
     };
@@ -572,7 +599,7 @@
         pausedAt = media.position() * 1000;
         media.close();
         media = null;
-        voiceToggle.checked = voice.supported && voiceEnabled;
+        voiceToggle.checked = voice.supported && voiceToggle.checked;
         if (!voice.supported) voiceStatus('В этом браузере голосовые подсказки недоступны.');
       }
       startedAt = Date.now() - pausedAt;
@@ -595,6 +622,7 @@
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pageshow', visibility);
     window.addEventListener('pagehide', leavePage);
+    if (plan.rehearsal) window.addEventListener('hashchange',exitRehearsal);
     document.body.append(dialog);
     camera?.attach(dialog);
     if (onRecord) closeCommands=commandControls(dialog,{},instruction,onGesture);

@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {form:['Моя форма'],backup:['Резервная копия'],sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {opponent:['Раунд с соперником'],form:['Моя форма'],backup:['Резервная копия'],sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -223,9 +223,9 @@
     const guided=b.response==='guided';
     const example=scenario && guided ? 'Например, «'+esc(scenario.events[0].text)+'». Через три секунды — «'+esc(scenario.events[1].text)+'».' : '';
     const how=scenario?'<p><strong>Ситуационные раунды.</strong> '+
-      (guided?'Представь соперника и дождись подсказки тренера. '+example :
-        'Услышишь только действие соперника. Сам выбери защиту, отход или ответную атаку.')+
-      ' Здесь пары считать не нужно.</p>':'';
+      (guided?'Сначала увидишь соперника лицом к себе, затем показ ответа. '+example :
+        'Увидишь действие соперника. Сам выбери защиту, отход или ответную атаку.')+
+      ' Здесь пары считать не нужно.</p><a class="text-btn" href="#opponent">Попробовать без записи '+icon('right')+'</a>':'';
     const instructions = b.coach===1 ? 'В ровном раунде по команде «Пробей двойку» сделай два прямых удара, сначала передней рукой, затем задней. Это одна пара. После шага вернись в стойку.' :
       'Между командами продолжай бой с тенью в своём темпе. Джеб — прямой передней рукой. Двойка — два прямых, передней и задней. После удара возвращай руки к лицу. Пары считать не нужно.';
     return '<details class="coach-plan sources"><summary>Тренер · '+esc(level)+icon('down')+'</summary>'+
@@ -326,6 +326,8 @@
       '<button class="button" type="submit">Сохранить цель '+icon('check')+'</button></form></details>';
   }
   const tierNames=['Базовый','Рабочий','Сложный','Продвинутый'];
+  const bellCount=Object.keys(C.bellComplexes).length;
+  const workingBells=(bellCount-1)+' '+plural(bellCount-1,'комплекс','комплекса','комплексов');
   const tierLabel=n=>n+' · '+tierNames[n-1];
   const bellOptions=chosen=>C.bellPaths.map(path=>'<optgroup label="'+esc(path.name)+'">'+
     path.ids.map((id,i)=>'<option value="'+id+'" '+(id===chosen?'selected':'')+'>'+(i+1)+' · '+
@@ -396,6 +398,7 @@
   }
   function routinesPage() {
     const s=state || {start:localToday(),known:[],history:[]};
+    const total=bellCount+C.routines.length+C.boxing.length;
     const date=scheduledDate(s);
     const active=currentMonth(s);
     const selected=!active && C.routines.find(r=>r.id===s.routine);
@@ -415,7 +418,11 @@
         + (chosen?'':'<form class="routine-form" data-routine="'+esc(r.id)+'">'+confirm+'<button class="button" type="submit">'+(active?'Выбрать вместо программы':'Выбрать комплекс')+' '+icon('check')+'</button></form>')+'</div></details>';
     }
     const group = (title, routines) => '<section class="routine-group"><h2>'+title+'</h2><div class="routine-list">'+routines.map(routineCard).join('')+'</div></section>';
-    return '<div class="page-head"><h1 class="view-title">Программа</h1>'
+    return '<div class="page-head"><h1 class="view-title">Программа</h1><div class="section-line">'+
+      '<details class="catalog-count"><summary class="text-btn"><span>Каталог · '+total+'<span class="sr-only"> '+plural(total,'занятие','занятия','занятий')+'</span></span>'+icon('down')+'</summary>'+
+      '<p class="subtle">Гири на время · '+workingBells+' и замер Bell Basics Five<br>Обычные и смешанные комплексы · '+C.routines.length+
+      '<br>Бокс в программе на месяц · '+C.boxing.length+'</p><p class="subtle">Пробы и варианты объёма отдельно не считаем.</p></details>'+
+      '<a class="text-btn" href="#opponent">'+icon('play')+'Раунд с соперником</a></div>'
       + (selected?'<p class="subtle">Ближайшее занятие с комплексом «'+esc(selected.name)+'» — '+pretty(date)+'.</p>':active?'':'<p class="subtle">Выбери программу на месяц или один комплекс для силовых дней.</p>')+'</div>'
       + (state?weekPanel(s):'') + monthCard(s, active)
       + bellLibrary(s,active)
@@ -550,7 +557,7 @@
   function bellFormat(s) {
     const active=M.bellMode(s);
     return '<details class="goal-picker sources"><summary><span>Гири · '+(active?'На время':'По подходам')+'</span>'+icon('down')+'</summary>'+
-      '<p>На время — замер Bell Basics Five и 24 комплекса четырёх уровней. По подходам — занятия по пособиям с личными максимумами. Камера доступна в обоих режимах.</p>'+
+      '<p>На время — замер Bell Basics Five и '+workingBells+' четырёх уровней. По подходам — занятия по пособиям с личными максимумами. Камера доступна в обоих режимах.</p>'+
       '<button type="button" class="text-btn" data-bell-mode="'+(active?'classic':'timed')+'">'+
       (active?'Перейти на подходы':'Перейти на время')+icon('right')+'</button></details>';
   }
@@ -584,7 +591,7 @@
         '</div></details>';
     }
     return '<section class="routine-group bell-library"><h2 id="bell-library" tabindex="-1">Гири на время</h2>'+
-      '<p class="subtle">24 комплекса и один контрольный замер. '+
+      '<p class="subtle">'+workingBells+' и один контрольный замер. '+
       (available?'Выбор заменит только сегодняшнее задание.':'Выбрать комплекс на сегодня можно в программе на месяц до начала занятия.')+'</p>'+
       '<details class="sources"><summary>Как растёт нагрузка '+icon('down')+'</summary>'+bellRules()+'</details>'+
       '<div class="bell-filters"><label class="field">Направление<select id="bell-path"><option value="">Все</option>'+
@@ -1343,16 +1350,58 @@
       bellList(task);
   }
 
+  function coachOptions(name,title,labels,selected=Object.keys(labels)[0]) {
+    return '<fieldset class="options-list" data-coach="'+name+'"><legend>'+title+'</legend><div class="fit-choices">'+
+      Object.entries(labels).map(([value,label])=>'<label><input type="radio" autocomplete="off" name="'+name+'" value="'+value+'"'+
+        (selected===value?' checked':'')+'>'+label+'</label>').join('')+'</div></fieldset>';
+  }
+
+  function opponentPage(focus) {
+    const {scenes,cues}=C.coach;
+    main.innerHTML='<form class="probe rival-probe" autocomplete="off">'+
+      '<header><div><h1>Раунд с соперником</h1><p>1 минута без записи в дневник</p></div>'+
+        '<video muted playsinline preload="auto" aria-hidden="true" disablepictureinpicture src="./technique/box-rivalReady.mp4#t=0.1"></video></header>'+
+      '<label class="field">Сценарий<select name="scene">'+Object.keys(scenes).map(key=>
+        '<option value="'+key+'"'+(key==='defence'?' selected':'')+'>'+esc(cues[key])+'</option>').join('')+'</select></label>'+
+      coachOptions('response','Кто выбирает ответ',{guided:'Тренер',choice:'Я сам'})+
+      '<p class="subtle" role="status"></p>'+
+      coachOptions('speed','Новая ситуация',{normal:'Раз в 12 с',fast:'Раз в 8 с'})+
+      cameraOption()+
+      '<p class="subtle">Боксируй без веса. До начала раунда будет 5 секунд на подготовку.</p>'+
+      '<div class="start-bar"><button class="button" type="submit">'+icon('play')+'Начать пробный раунд</button></div></form>';
+    const form=main.querySelector('form');
+    let plan;
+    function select() {
+      const {scene,response,speed}=form.elements;
+      const guided=response.value==='guided';
+      plan=M.rivalPlan({scene:scene.value,response:response.value,fast:speed.value==='fast'});
+      form.querySelector('[role=status]').textContent=guided ?
+        'Сначала увидишь соперника. Через 3 секунды тренер назовёт и покажет твой ответ.' :
+        'Тренер назовёт действие соперника. Выбери защиту или контратаку без подсказки.';
+      form.querySelector('#camera-info').textContent=guided ?
+        'После раунда сверишь удары и защиту по командам. Шаги камера не оценивает.' :
+        'После раунда увидишь число прямых ударов и возвратов в защиту. Выбор ответа свободный.';
+      RoundsPlayer.prime(plan);
+    }
+    form.onchange=select;
+    form.onsubmit=event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      launch('Начать пробный раунд',camera=>{
+        if (!form.isConnected) return camera?.close();
+        RoundsPlayer.open(plan,{...soundCues(),camera});
+      },['shadow-boxing'],plan);
+    };
+    select();
+    if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
+  }
+
   let closeSound, coachSaved;
   function soundPage(focus) {
     const plan=RoundsTrack.soundCheck, duration=plan.workoutSeconds;
     const prefs=RoundsTrack.coaches();
     const names={A:'А · Спокойный',B:'Б · Энергичный'};
-    function choice(name,title,labels=names) {
-      return '<fieldset class="options-list" data-coach="'+name+'"><legend>'+title+'</legend><div class="fit-choices">'+
-        Object.entries(labels).map(([value,label])=>'<label><input type="radio" autocomplete="off" name="'+name+'" value="'+value+'"'+
-          (prefs[name]===value?' checked':'')+'>'+label+'</label>').join('')+'</div></fieldset>';
-    }
+    const choice=(name,title,labels=names)=>coachOptions(name,title,labels,prefs[name]);
     main.innerHTML='<section class="probe sound-check"><h1>'+plan.title+'</h1>'+
       '<p class="sound-guide">После первого сигнала заблокируй iPhone боковой кнопкой. Достаточно просто слушать.</p>'+
       '<div class="sound-player"><div class="section-line"><strong></strong><span role="timer" aria-label="Осталось"></span></div>'+
@@ -1898,7 +1947,7 @@
       weighted ? 'Встань в полный рост.'+(box?' Затем пробей двойку.':'')+' Счёт примерный. Вес и безопасность движения камера не определяет.' : 'Перед стартом пробей двойку.';
     return '<div class="camera-option"><button type="button" class="camera-toggle" role="switch" aria-checked="false" aria-describedby="camera-info" data-action="camera">'+
       icon('camera')+'<span>'+(weighted?'Считать повторы камерой':'Проверять камерой')+'</span><span class="camera-switch" aria-hidden="true"></span></button>'+
-      '<p class="subtle" id="camera-info">'+what+'</p>'+cameraLink(weighted,circuit)+
+      '<p class="subtle" id="camera-info">'+what+'</p>'+(view==='opponent'?'':cameraLink(weighted,circuit))+
       '<p class="subtle" id="camera-privacy" hidden>'+setup+(circuit?'<br>Счёт примерный. Камера не определяет вес.':'')+
       ' Держи экран открытым. Видео обрабатывается на телефоне без записи и отправки. Первая загрузка около 23 МБ.</p></div>';
   }
@@ -2654,7 +2703,7 @@
       +'<label class="field">Что помогло или мешало? <input type="text" name="note" maxlength="160" autocomplete="off" placeholder="Например, к концу терял равновесие"></label></fieldset>'
       +'<p class="form-error" id="result-error" role="alert"></p><div class="actions"><button class="button" type="submit">Сохранить результат '+icon('check')+'</button></div></form>';
   }
-  const isProbe=v=>v==='camera' || v==='sound';
+  const isProbe=v=>v==='camera' || v==='sound' || v==='opponent';
   const isBellProbe=()=>location.hash==='#camera/bells' || location.hash.startsWith('#camera/bells/');
   function route() {
     const key=location.hash.slice(1);
@@ -2666,7 +2715,7 @@
   }
   function nav() {
     document.body.dataset.view = view;
-    const html = Object.entries(views).filter(([v])=>['today','routines','history'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===(view==='form'?'history':view)?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
+    const html = Object.entries(views).filter(([v])=>['today','routines','history'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===(view==='form'?'history':view==='opponent'?'routines':view)?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
     for (const n of document.querySelectorAll('.primary-nav,.mobile-nav')) n.innerHTML=html;
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
     const settings = document.querySelector('.settings-link');
@@ -2691,9 +2740,10 @@
       backupPage(focus);
       return;
     }
-    if (view==='sound') {
-      document.title=views.sound[0]+' · Раунды';
-      soundPage(focus);
+    if (view==='sound' || view==='opponent') {
+      document.title=views[view][0]+' · Раунды';
+      if (view==='sound') soundPage(focus);
+      else opponentPage(focus);
       return;
     }
     if (view==='camera') {

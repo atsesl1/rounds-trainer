@@ -1499,6 +1499,15 @@
     return Array.from({length:Math.min(block.sets,sets)},(_,i)=>i+1).filter(n=>!block.scenes?.[n-1]);
   }
 
+  // An isolated round uses the real soundtrack, timing and camera. No diary is needed.
+  function rivalPlan({scene='defence',response='guided',fast=false}={},date=todayKey()) {
+    const {scenes,cues}=globalThis.RoundsCatalog.coach;
+    if (!Object.hasOwn(scenes,scene) || !['guided','choice'].includes(response)) throw RangeError('Неизвестный сценарий');
+    return {date,kind:'boxing',title:cues[scene],rehearsal:true,seconds:60,minutes:1,transition:0,
+      blocks:[{id:'shadow-boxing',work:60,sets:1,rest:0,coach:1,reps:0,
+        scenes:[scene],response,rehearsal:fast?'fast':'normal'}]};
+  }
+
   // The screen and offline soundtrack must get exactly the same choices, even after a seek.
   function coachRound(block, set, date) {
     const {rounds,cues,scenes} = globalThis.RoundsCatalog.coach;
@@ -1524,13 +1533,16 @@
       return {topic:drill[0],title:cues[drill[0]],events};
     } else if (scene) {
       const moves=scenes[scene];
-      const times=level>=4 ? [16,36,55,76,100] : [20,45,70,95];
-      let last;
+      const times=block.rehearsal ? (block.rehearsal==='fast' ? [8,16,24,32,40,48] : [12,24,36,48])
+        : level>=4 ? [16,36,55,76,100] : [20,45,70,95];
+      let last, remaining=moves;
       for (const time of times) {
         if (time>block.work-12) break;
-        const at=time+pick(7)-3;
-        const options=moves.filter(move=>move!==last);
+        const at=block.rehearsal ? time : time+pick(7)-3;
+        // The minute-long preview shows each available situation before repeating one.
+        const options=remaining.filter(move=>move!==last);
         last=options[pick(options.length)];
+        if (block.rehearsal) remaining=remaining.length===1 ? moves : remaining.filter(move=>move!==last);
         cue(at,last[0]);
         if (block.response==='guided') cue(at+3,last[1]);
       }
@@ -1565,18 +1577,24 @@
     const elapsed = phase.seconds-seconds;
     const cutoff = round.interval ? 0 : 5; // Test cues already reserve the final countdown. The sample has none.
     const last = round.events.findLast(e=>e.at<=elapsed && e.at<phase.seconds-cutoff);
-    const event = seconds>cutoff && last && elapsed-last.at<(round.interval?3:last.key==='burst'?10:5) ? last : null;
+    const event = seconds>cutoff && last && elapsed-last.at<(round.interval || round.response==='choice'?3:last.key==='burst'?10:5) ? last : null;
     // Keep demonstrating between voice cues. A paced test still asks for one response per cue.
     const move = round.interval ? event : last;
     const key = move?.key || (!round.response && !round.interval ? round.topic : '');
     const films = globalThis.RoundsCatalog.coach.films;
-    const film = round.response==='choice' ? 'stance' : films[key] || 'stance';
+    const free=round.response==='choice';
+    const incoming=films[key]?.startsWith('rival');
+    const waiting=round.response && (!move || (incoming && elapsed-move.at>=3) || (free && !incoming));
+    const film = waiting ? films.rivalReady : films[key] || 'stance';
     const title = move && (move.text || globalThis.RoundsCatalog.coach.cues[key]);
-    const signal = {text:event ? title : '', film, at:move?.at || 0};
-    if (move && !event && film!=='stance') signal.demoTitle=title;
-    if (round.response!=='choice' && seconds>cutoff) {
+    const signal = {text:event && !waiting ? title : '', film, at:move ? move.at+(waiting?3:0) : 0};
+    if (waiting && move) signal.demoTitle=globalThis.RoundsCatalog.coach.cues.choice;
+    else if (move && !event && (film!=='stance' || round.response)) signal.demoTitle=title;
+    if (seconds>cutoff) {
       const soon = round.events.find(e=>e.at>elapsed && e.at<=elapsed+3 && e.at<phase.seconds-cutoff);
-      if (soon && films[soon.key] && films[soon.key]!=='stance') signal.prepare=films[soon.key];
+      const next=soon && films[soon.key];
+      if (next && (next.startsWith('rival') || !free && (next!=='stance' || round.response))) signal.prepare=next;
+      else if (free && incoming && !waiting) signal.prepare=films.rivalReady;
     }
     return signal;
   }
@@ -2435,5 +2453,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellPace, bestBell, bellCheckpoint, boxingPace, bellLoad, bellStage, bellFocus, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, fitnessReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, validMaximum, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellPace, bestBell, bellCheckpoint, boxingPace, bellLoad, bellStage, bellFocus, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, fitnessReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, validMaximum, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, rivalPlan, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();
