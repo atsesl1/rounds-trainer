@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {backup:['Резервная копия'],sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -122,17 +122,20 @@
       (!b.circuit || b.sets<=(p.daily?M.maxDailyCircuits:2)) && (b.window===undefined || b.window===b.work) &&
       typeof b.reason==='string' && (b.limit===undefined || typeof b.limit==='string'));
   }
+  function validDiary(saved) {
+    return !!saved && validKey(saved.start) && Array.isArray(saved.known) && saved.known.length<=byId.size &&
+      (saved.books===undefined || saved.books==='daily' || typeof saved.books==='boolean') &&
+      (saved.extraSet===undefined || typeof saved.extraSet==='boolean') &&
+      (saved.month===undefined || validKey(saved.month) && saved.month>=saved.start) &&
+      saved.known.every(id=>byId.has(id)) && Array.isArray(saved.history) &&
+      saved.history.every(h=>validSession(h) && h.date>=saved.start) &&
+      new Set(saved.history.map(h=>h.date)).size===saved.history.length;
+  }
   function read() {
     try {
       rawState = localStorage.getItem(dbKey);
       const saved = rawState===null ? null : JSON.parse(rawState);
-      if (rawState!==null && (!saved || !validKey(saved.start) || !Array.isArray(saved.known) || saved.known.length>byId.size ||
-          (saved.books!==undefined && saved.books!=='daily' && typeof saved.books!=='boolean') ||
-          (saved.extraSet!==undefined && typeof saved.extraSet!=='boolean') ||
-          (saved.month!==undefined && (!validKey(saved.month) || saved.month<saved.start)) ||
-          !saved.known.every(id=>byId.has(id)) || !Array.isArray(saved.history) ||
-          !saved.history.every(h=>validSession(h) && h.date>=saved.start) ||
-          new Set(saved.history.map(h=>h.date)).size!==saved.history.length)) throw Error();
+      if (rawState!==null && !validDiary(saved)) throw Error();
       state = M.openDiary(saved); storageIssue = '';
       if (state!==saved) save(state);
     } catch { state = null; storageIssue = 'Браузер не открыл сохранённый дневник. Проверь доступ к хранилищу и обнови страницу. Существующие записи сохранены без изменений.'; }
@@ -322,6 +325,26 @@
       '</fieldset><p class="subtle">Изменятся только будущие задания. Бокс и гири по-прежнему чередуются. Лимит — 30 минут.</p>'+
       '<button class="button" type="submit">Сохранить цель '+icon('check')+'</button></form></details>';
   }
+  function pairPicker(s,forecast) {
+    const {main,manual}=M.bellFocus(s);
+    const name=id=>esc(C.bellComplexes[id].name);
+    const options=id=>Object.keys(C.bellComplexes).filter(k=>k!==C.benchmark).map(k=>
+      '<option value="'+k+'" '+(k===id?'selected':'')+'>'+name(k)+'</option>').join('');
+    const count=id=>forecast.days.filter(d=>d.id===id && !d.done).length;
+    return '<details class="goal-picker sources" id="pair-picker"><summary><span>Основные комплексы'+
+      '<span class="dose">'+main.map(name).join(' · ')+'</span></span>'+icon('down')+'</summary>'+
+      '<p>'+(manual?'Твой выбор до конца цикла.':'Подобрали по цели и прошлым занятиям.')+
+      ' В обычном цикле каждый из двух комплексов повторяется четыре раза. Ещё четыре занятия займут другие комплексы и два — замеры.</p>'+
+      '<form id="pair-form">'+main.map((id,i)=>'<label class="field">'+(i?'Второй':'Первый')+
+        ' комплекс<select name="complex">'+options(id)+'</select></label>').join('')+
+      '<p class="form-error" id="pair-error" role="alert"></p>'+
+      '<p class="subtle">Впереди по текущему плану · '+main.map(id=>name(id)+' × '+count(id)).join(', ')+
+      '. Изменятся только будущие задания. В новом цикле снова подберём пару автоматически.</p>'+
+      '<button class="button" type="submit">Выбрать до конца цикла '+icon('check')+'</button>'+
+      (manual?'<button class="text-btn" type="submit" value="auto">Вернуть автоматический выбор</button>':'')+
+      '</form></details>';
+  }
+
   function monthCard(s, active) {
     const preview = active ? s : M.startMonth(s);
     const forecast = active || M.monthSchedule(preview);
@@ -349,8 +372,8 @@
     return '<details class="month" '+(active?'open':'')+'><summary class="routine-head"><span><strong>Бокс и гири на месяц</strong><span class="routine-focus">'+dates+'</span>'+progress+'<span class="dose">'+status+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
       +'<div class="month-body">'
       +goalPicker(s)
-      +(active?bellFormat(s)+(M.bellMode(s)?'<a class="text-btn" href="#bells">Все комплексы на время '+icon('right')+'</a>':maxLink(true)):'')
-      +'<p>Бокс и гири чередуются. На экране «Сегодня» можно выбрать другой тип тренировки. После записи чередование продолжится от выполненного занятия. Если пропустишь день, очередь сохранится.</p>'
+      +(active?bellFormat(s)+(M.bellMode(s)?pairPicker(s,forecast)+'<a class="text-btn" href="#bells">Все комплексы на время '+icon('right')+'</a>':maxLink(true)):'')
+      +'<p>Бокс и гири чередуются. На «Сегодня» можно поменять тренировку. После пропуска очередь сохранится.</p>'
       +(active?weeks:form)
       +'<details class="sources"><summary>Как меняется нагрузка '+icon('down')+'</summary>'
       +'<p><strong>Бокс.</strong> Начинай сразу с раундов. Учитываем результаты обычных тренировок. После двух полных лёгких занятий на одной ступени меняем одну цель. Удлиняем раунды до двух минут, добавляем ускорения в шагах, затем раунды боя с тенью. После пяти раундов сокращаем отдых до 45 секунд.</p>'
@@ -520,24 +543,31 @@
   function bellRules() {
     return '<p><strong>Гири на время.</strong> Пройди Bell Basics Five. Повторный замер появится в первый подходящий силовой день через 14 дней. Сравниваем пять полных кругов с той же техникой. Если оба раза истекло 20 минут, сравним число повторов.</p>'+
       '<p>После первого ровного замера с усилием до 7 из 10 начнём со ступени 3, если осталось две минуты, или со ступени 2, если меньше. При запасе от четырёх минут и усилии до 5 начнём со ступени 4.</p>'+
-      '<p>За улучшение времени от 3% без роста усилия или меньшее усилие за то же время прибавим одну ступень. Между замерами возможна ещё одна прибавка за два полных чистых занятия подряд с усилием до 6. При трудностях снижаем объём. Сама проверка всегда одинаковая.</p>'+
+      '<p>У каждого комплекса своя ступень. Два полных занятия на одной ступени с чистой техникой и усилием до 6 из 10 подряд дают прибавку. После тяжёлого или неполного занятия снижаем объём этого комплекса. При усталости облегчаем и ближайшие занятия.</p>'+
+      '<p>Следующий замер уточняет старт для новых комплексов. Если время улучшилось хотя бы на 3% без роста усилия или за то же время стало легче, старт поднимется на ступень. В знакомых комплексах важнее твои результаты в них.</p>'+
       '<p>Это правила подбора нагрузки для «Раундов». Замер показывает силовую выносливость в этом комплексе. Максимумы отдельных упражнений храним отдельно.</p>';
   }
   function bellLibrary(s,active) {
     const now=localToday();
     const available=active && !alreadyTrained() && M.chooseKind(s,'strength',now);
     const plan=available && M.plan({...available,bellMode:'timed',bellChoice:undefined},now);
-    const level=plan?.bell && plan.routine!==C.benchmark ? plan.bell.level : M.bellLoad(s.history).level;
+    const past=s.history.filter(h=>h.date<=now).sort((a,b)=>a.date.localeCompare(b.date));
+    const pair=M.bellMode(s)?M.bellFocus(s).main:[];
     return '<section class="routine-group bell-library"><h2 id="bell-library" tabindex="-1">Гири на время</h2>'+
-      '<p class="subtle">Контрольный замер и 9 комплексов. Ступень&nbsp;'+level+'&nbsp;из&nbsp;5. '+
+      '<p class="subtle">Один контрольный замер и 9 комплексов с индивидуальной нагрузкой. '+
       (available?'Выбор заменит только сегодняшнее задание.':'Выбрать комплекс на сегодня можно в программе на месяц до начала занятия.')+'</p>'+
       '<details class="sources"><summary>Как растёт нагрузка '+icon('down')+'</summary>'+bellRules()+'</details>'+
       '<div class="routine-list">'+Object.keys(C.bellComplexes).map(id=>{
-        const control=id===C.benchmark, t=M.bellTask(id,control?3:level);
+        const control=id===C.benchmark;
+        const load=M.bellLoad(past,id);
+        const today=available && !control && M.plan({...available,bellMode:'timed',bellChoice:{date:now,id}},now);
+        const t=M.bellTask(id,control?3:today?.bell?.level||load.level);
+        const label=control?'Контрольный замер':(pair.includes(id)?'Основной · ':'')+'Ступень '+t.level+' из 5';
         const choose=available && (!control || plan?.routine===id);
         return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(t.name)+'</strong>'+
-          '<span class="dose">'+bellVolume(t)+' · до '+(10+t.limit/60)+' мин</span></span><span class="chev">'+icon('down')+'</span></summary>'+
-          '<div class="routine-body">'+bellList(t)+'<p class="bell-pause">'+bellRest(t)+'</p>'+bellSource(t)+cameraLink(true,t)+
+          '<span class="dose">'+label+'</span><span class="dose">'+bellVolume(t)+' · до&nbsp;'+(10+t.limit/60)+'&nbsp;мин</span></span><span class="chev">'+icon('down')+'</span></summary>'+
+          '<div class="routine-body">'+(control?'':'<p>'+esc(today?.why||load.why)+(today?.reduced?' Обычная ступень — '+load.level+'.':'')+'</p>')+
+          bellList(t)+'<p class="bell-pause">'+bellRest(t)+'</p>'+bellSource(t)+cameraLink(true,t)+
           (choose?'<button class="button" type="button" data-bell="'+id+'">'+(M.bellMode(s)?'Выбрать на сегодня':'Включить гири на время и выбрать')+icon('arrow')+'</button>':
             control&&available?'<p>Замер появится в расписании через две недели после предыдущего, когда восстановишься.</p>':'')+
           '</div></details>';
@@ -642,6 +672,114 @@
   function missingGroup(known) {
     return ['strength','sport','warmup'].find(group=>!known.some(id=>byId.get(id).group===group));
   }
+  function backupPage(focus) {
+    const B=RoundsBackup;
+    const summary=s=>{
+      if (!s) return 'Дневник недоступен';
+      const last=s.history.map(h=>h.date).sort().at(-1);
+      const n=s.history.length,k=(s.checks?.length||0)+(s.liftTests?.length||0);
+      const counts=n+' '+plural(n,'занятие','занятия','занятий')+' · '+k+' '+plural(k,'проверка','проверки','проверок');
+      return counts+(last?'<br>Последнее занятие · '+dateFmt(last,{day:'numeric',month:'long',year:'numeric'}):'');
+    };
+    let share=false;
+    try { share=navigator.share && navigator.canShare?.({files:[new File(['{}'],'rounds.json',{type:'application/json'})]}); }
+    catch { /* The download button works without native file sharing. */ }
+    main.innerHTML='<section class="probe backup"><h1>Резервная копия</h1>'+
+      '<p>В копии сохранятся дневник с заметками, программа, проверки, максимумы и голоса.</p>'+
+      '<h2>На этом устройстве</h2><p class="subtle">'+summary(state)+'</p>'+
+      '<div class="backup-actions">'+(share?'<button class="button" type="button" data-share>Сохранить в «Файлы»</button>':'')+
+      '<button class="'+(share?'text-btn':'button')+'" type="button" data-download>Скачать копию</button></div>'+
+      '<p class="form-error" role="alert" data-export-error></p><p class="subtle" role="status" data-export-status></p>'+
+      '<p class="subtle">'+(share?'В меню выбери «Сохранить в Файлы», затем папку на iPhone или в iCloud Drive. ':'')+
+      'Файл JSON содержит личные данные без шифрования. Храни его в своей папке. Обновляй копию вручную.</p>'+
+      '<h2>Восстановить из файла</h2><p>Сначала проверим копию и покажем, сколько в ней записей.</p>'+
+      '<input type="file" accept=".json,application/json" hidden>'+
+      '<button type="button" data-pick class="text-btn">Выбрать файл '+icon('right')+'</button>'+
+      '<p class="form-error" role="alert" data-import-error></p><p class="subtle" role="status" data-import-status></p>'+
+      '<div class="restore-preview" hidden><h3 tabindex="-1">Проверь копию</h3><div></div>'+
+      '<p>Копия заменит текущий дневник и настройки целиком. Чтобы сохранить обе версии, сначала скачай текущую копию.</p>'+
+      '<div class="backup-actions"><button type="button" class="button" data-restore>Заменить данные на устройстве</button>'+
+      '<button type="button" class="text-btn" data-cancel>Отмена</button></div></div>'+
+      '<a class="text-btn" href="#settings">'+icon('left')+' Настройки</a></section>';
+    if (focus) {main.focus({preventScroll:true});window.scrollTo(0,0);}
+    const find=selector=>main.querySelector(selector);
+    const input=find('input[type=file]'),pick=find('[data-pick]'),preview=find('.restore-preview');
+    const status=find('[data-import-status]'),error=find('[data-import-error]');
+    const saved=find('[data-export-status]'),failed=find('[data-export-error]');
+    let pending;
+    const clear=()=>{
+      saved.textContent=failed.textContent=error.textContent=status.textContent=input.value='';
+      preview.hidden=true;
+      pending=undefined;
+    };
+    async function download(useShare) {
+      saved.textContent=failed.textContent='';
+      try {
+        const [,voice,raw]=B.snapshot(localStorage);
+        if (!state || raw!==rawState) throw Error();
+        const json=B.create(state,RoundsTrack.coaches(),voice!=='off');
+        B.parse(json,validDiary);
+        const file=new File([json],'rounds-'+localToday()+'.json',{type:'application/json'});
+        if (useShare) await navigator.share({files:[file]});
+        else {
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(file);
+          link.download=file.name;
+          main.append(link);
+          link.click();
+          link.remove();
+          setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+        }
+        saved.textContent='Файл подготовлен. Проверь, что он сохранился.';
+      } catch (e) {
+        if (e.name!=='AbortError') failed.textContent=useShare?'Не удалось открыть меню. Попробуй «Скачать копию».':
+          'Не удалось создать копию. Проверь доступ к дневнику и обнови страницу.';
+      }
+    }
+    if (share) find('[data-share]').onclick=()=>download(true);
+    find('[data-download]').onclick=()=>download(false);
+    pick.onclick=()=>{clear();input.click();};
+    find('[data-cancel]').onclick=()=>{clear();pick.focus();};
+    input.onchange=async()=>{
+      const file=input.files[0];
+      if (!file) return;
+      clear();
+      pick.disabled=true;
+      status.textContent='Проверяем файл…';
+      try {
+        if (file.size>B.sizeLimit) throw Error();
+        const previous=B.snapshot(localStorage);
+        const data=B.parse(await file.text(),validDiary);
+        if (!input.isConnected) return;
+        const d=new Date(data.createdAt).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short'});
+        preview.querySelector('div').innerHTML='<p>'+esc(d)+'</p><p>'+summary(data.diary)+'</p>';
+        pending={data,previous};
+        preview.hidden=false;
+        preview.querySelector('h3').focus({preventScroll:true});
+        preview.scrollIntoView({block:'center'});
+      } catch {
+        error.textContent='Не удалось проверить файл. Выбери целую копию JSON из «Раундов». Данные на устройстве сохранены.';
+      } finally { pick.disabled=false;status.textContent=''; }
+    };
+    find('[data-restore]').onclick=()=>{
+      if (!pending) return;
+      try {
+        if (!B.replace(localStorage,pending.previous,pending.data)) {
+          clear();
+          error.textContent='После проверки данные изменились. Выбери файл ещё раз.';
+          return;
+        }
+        pending=undefined;
+        window.history.replaceState(null,'','#history');
+        location.reload();
+      } catch {
+        preview.hidden=true;
+        error.textContent='Восстановить копию не удалось. Освободи место на устройстве и выбери файл ещё раз.';
+        pick.focus();
+      }
+    };
+  }
+
   function settingsPage() {
     const auto=location.hash==='#auto';
     const monthly=!auto && currentMonth(state);
@@ -651,6 +789,7 @@
     const hint = monthly ? 'Отметь знакомые движения. Остальные можно подтвердить перед занятием.' : 'Отметь хотя бы одно движение для разминки, одно силовое упражнение и один спортивный раунд.';
     return '<div class="page-head settings-head"><h1 class="view-title">'+(auto?'Настроить автоплан':'Настройки')+'</h1><p class="subtle">'+hint+'</p>'+(state?maxLink():'')+cameraLink()
       +'<a class="text-btn check-link" href="#sound">Проверить и выбрать голос · 1 мин'+icon('right')+'</a>'
+      +'<a class="text-btn" href="#backup">Резервная копия '+icon('right')+'</a>'
       +(monthly?'<a class="text-btn" href="#goal">Цель · '+C.goals[M.goalOf(state)].short+icon('right')+'</a>'+
         '<p class="subtle">Если убрать знакомое движение из программы на месяц, программа остановится. Записи останутся в дневнике.</p>':!auto && routine?'<p class="subtle">Если убрать движение из комплекса «'+esc(routine.name)+'», в силовые дни вернётся чередование тренировок А и Б.</p>':'')+'</div><div class="content-grid"><form id="settings-form" class="panel">'+groups.map(([group,title])=>'<fieldset class="options-list"><legend>'+title+'</legend>'+(group==='bells'?C.bellItems:C.items.filter(i=>i.group===group)).map(i=>'<div class="option-row"><label class="option-pick"><input type="checkbox" name="known" value="'+i.id+'" '+(known.has(i.id)?'checked':'')+'><span><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+'</span></span></label>'+previewButton(i)+'<div class="plan-technique" hidden></div></div>').join('')+'</fieldset>').join('')+'<p class="form-error" id="settings-error" role="alert"></p><div class="actions"><button class="button" type="submit">'+(auto?'Включить автоплан':'Сохранить выбор')+' '+icon('arrow')+'</button></div></form><aside class="method-card"><span class="method-icon">'+icon('weight')+'</span><h2>Твой инвентарь</h2><p>Две гири по 12 кг<br>Две гантели по 2 кг</p><p>Занятие занимает до 30 минут вместе с разминкой и перерывами. В программе на месяц бокс и гири чередуются каждый день.</p><p class="subtle">Выбор и дневник хранятся в этом браузере.</p></aside></div>';
   }
@@ -1949,16 +2088,62 @@
     return bellClock(r.ms)+' · '+bellAmount(t,r.reps)+' · усилие '+r.effort+'/10 · '+techniqueRatings[r.quality].toLowerCase();
   }
   function bellSplits(h) {
-    const {splits}=h.bell, t=bellTask(h.plan);
+    const {splits,roundReps}=h.bell;
     if (!splits.length) return 'Нет полных кругов';
-    const times=splits.map((end,i)=>bellClock(end-(splits[i-1]||0)-M.bellRest(t,splits.slice(0,i))));
-    return 'Круги без обязательных пауз · '+times.join(' / ');
+    const {rows}=M.bellPace(bellTask(h.plan),splits,roundReps);
+    return 'Круги без обязательных пауз · '+rows.map(r=>bellClock(r.ms)+(r.full?'':' (неполный)')).join(' / ');
+  }
+  const paceRow=(name,value)=>'<div class="pace-line"><span>'+name+'</span><strong>'+value+'</strong></div>';
+  const secondsLabel=ms=>(ms/1000).toFixed(2).replace('.',',')+'&nbsp;с';
+  function lapReport(h) {
+    const {splits,roundReps,quality}=h.bell;
+    if (splits.length<2) return '<p class="dose">'+esc(bellSplits(h))+'</p>';
+    const task=bellTask(h.plan);
+    const {rows,varying,delta}=M.bellPace(task,splits,roundReps);
+    const last=rows.length;
+    const compare=delta===undefined?'Время по кругам':(varying?'Время на повтор':'Время круга')+
+      ' · '+(delta===0?'без изменений':(delta>0?'+':'−')+Math.abs(delta)+'%');
+    const advice=quality!=='clean'?'В следующий раз сосредоточься на технике. Время пока вторично.':
+      delta===undefined?'Сравниваем только полные круги с той же пропорцией движений, что в первом.':
+      delta>=10?'Начни следующий раз спокойнее. Попробуй удержать темп до конца.':
+      delta<=-10?'Конец прошёл быстрее. Проверь, сохранилась ли амплитуда в последних повторах.':
+      'Разница меньше 10%. Сохрани этот ритм при следующем выполнении.';
+    return '<details class="pace-report sources"><summary>'+compare+icon('down')+'</summary>'+
+      '<p class="subtle">'+(delta===undefined?'':'Круг '+last+' в сравнении с первым. ')+
+      'Вычли обязательный отдых. Переходы между упражнениями входят во время.</p>'+
+      rows.map((row,i)=>paceRow('Круг '+(i+1)+' · '+bellClock(row.ms),
+        !row.full?row.count+' из '+task.sizes[i]:!row.comparable?'Другой состав':row.delta===undefined?'Без сравнения':
+        (varying?secondsLabel(row.ms/row.count)+'/повт.':'')+
+        (i && row.delta!==undefined?(varying?' · ':'')+(row.delta>0?'+':'')+row.delta+'%':varying?'':'Базовый круг'))).join('')+
+      '<p>'+advice+'</p></details>';
+  }
+  function boxingReport(b,r) {
+    const stats=M.boxingPace(b,r);
+    if (!stats) return '';
+    const ratio=([n,total])=>n+' из '+total;
+    const labels={pairs:['Двойки',String],reaction:['До первого движения',secondsLabel],
+      missed:['Не зачтено команд',ratio],guard:['Возвраты в защиту',ratio]};
+    const {pairs,missed,guard,reaction}=stats;
+    const share=([n,total])=>n/total;
+    const tip=r.quality==='lost' || guard && share(guard.last)<share(guard.first)-.1 ?
+      'В следующем бою с тенью следи за возвратом рук после серии.':
+      missed && share(missed.last)>share(missed.first) || reaction && reaction.last>reaction.first+200 ?
+      'К концу стало труднее отвечать на команды. Начни с коротких серий и оставь время на ответ.':
+      pairs && pairs.last<pairs.first*.9?'Попробуй распределить двойки ровнее с первого раунда.':
+      'На следующем занятии сверь ритм и защиту в тех же раундах.';
+    return '<details class="pace-report sources"><summary>Темп в начале и конце '+icon('down')+'</summary>'+
+      Object.entries(stats).map(([k,row])=>{
+        const [label,format]=labels[k];
+        return paceRow(label+'<span class="dose">Раунды '+row.start+' и '+row.end+'</span>',
+          format(row.first)+' → '+format(row.last));
+      }).join('')+'<p>'+tip+'</p><p class="subtle">Сравниваем обычные раунды без ситуаций.'+
+      (missed||guard||reaction?' Камера учитывает только различимые команды и движения при видимости от 85%.':'')+'</p></details>';
   }
   function bellEntry(h) {
     const r=h.bell;
     return '<div class="bell-entry"><strong>'+esc(bellSummary(h))+'</strong><p class="dose">'+
-      esc(bellSplits(h))+'</p><p class="dose">'+(r.limiter==='none'?'Остался запас':'Ограничение темпа · '+M.bellLimiters[r.limiter])+
-      (h.plan.routine===C.benchmark?'':' · Ступень '+h.plan.bell.level+' из 5')+'</p></div>';
+      (r.limiter==='none'?'Остался запас':'Ограничение темпа · '+M.bellLimiters[r.limiter])+
+      (h.plan.routine===C.benchmark?'':' · Ступень '+h.plan.bell.level+' из 5')+'</p>'+lapReport(h)+'</div>';
   }
   function bellReview(history) {
     const records=history.filter(h=>h.bell && h.plan.routine===C.benchmark);
@@ -2138,7 +2323,7 @@
           const b=h.plan?.blocks.find(b=>b.id===r.id);
           const label = b?.coach && !h.plan.reduced ? coachLabel(b) : b?.advanced ? 'Новый вариант' : '';
           return '<div class="history-row"><div><strong>'+esc(i.name)+'</strong><span class="dose">'+esc(i.load)+(label?' · '+esc(label):'')+'</span></div>'
-            +'<div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+rating(r)+'</span>':'')+'</div></div>'+cameraReport(r.camera)+liftReport(r);
+            +'<div class="history-value">'+esc(resultDose(r,i))+(r.sets?'<span class="dose">'+rating(r)+'</span>':'')+'</div></div>'+boxingReport(b,r)+cameraReport(r.camera)+liftReport(r);
         }).join('');
         return '<details class="history-card" '+(expanded?'open':'')+'><summary class="routine-head" id="entry-'+h.date+'"><span><strong>'+esc(title)+'</strong>'
           +'<span class="dose">'+date+(h.plan?.number?' · '+lessonNumber(h.plan):'')+(h.plan?.goal?' · '+esc(C.goals[h.plan.goal].short):'')+'</span></span><span class="chev">'+icon('down')+'</span></summary>'
@@ -2340,7 +2525,7 @@
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
     const settings = document.querySelector('.settings-link');
     settings.innerHTML = icon('settings');
-    settings.setAttribute('aria-current',view==='settings'?'page':'false');
+    settings.setAttribute('aria-current',view==='settings'||view==='backup'?'page':'false');
     const link = document.querySelector('.program-link');
     const month = view==='today' && currentMonth(state);
     const week = month && activeDay<month.end && month.days.findLast(day=>day.date<=activeDay)?.week;
@@ -2355,6 +2540,11 @@
     if (recording && (!state || activeDay!==recording.date || state.history.some(h=>h.date===activeDay))) recording=false;
     if (!recording) liftRows=cameraRows=undefined;
     nav();
+    if (view==='backup') {
+      document.title='Резервная копия · Раунды';
+      backupPage(focus);
+      return;
+    }
     if (view==='sound') {
       document.title=views.sound[0]+' · Раунды';
       soundPage(focus);
@@ -2681,6 +2871,26 @@
       }
       return;
     }
+    if (form.id==='pair-form') {
+      e.preventDefault();
+      if (!M.bellMode(state)) return;
+      const {bellPair,...next}=state;
+      if (e.submitter?.value!=='auto') {
+        const ids=new FormData(form).getAll('complex');
+        next.bellPair={month:state.month,ids};
+        if (!M.bellFocus(next).manual) {
+          form.querySelector('#pair-error').textContent='Выбери два разных комплекса.';
+          form.querySelectorAll('select')[1].focus();
+          return;
+        }
+      }
+      if (save(next)) {
+        render();
+        main.querySelector('#pair-picker summary')?.focus();
+        show(next.bellPair?'Основные комплексы выбраны. План обновлён.':'Автоматический выбор восстановлен.');
+      }
+      return;
+    }
     if (form.id==='goal-form') {
       e.preventDefault();
       const goal=form.elements.goal.value;
@@ -2849,7 +3059,7 @@
   window.addEventListener('storage',e=>{ if(!isProbe(route()) && (e.key===dbKey || e.key===null)) {read(); render(); show('Дневник обновлён в другой вкладке.');} });
   let renderDate=localToday();
   function resume() {
-    if (document.hidden || isProbe(route()) || recording || attempt || document.querySelector('.workout-player[open]')) return;
+    if (document.hidden || view==='backup' || isProbe(route()) || recording || attempt || document.querySelector('.workout-player[open]')) return;
     const now=localToday();
     const standalone=navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     if ([...main.querySelectorAll('form input[type=checkbox]')].some(input=>input.checked!==input.defaultChecked)) return;
