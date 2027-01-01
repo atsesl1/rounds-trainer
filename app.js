@@ -325,22 +325,25 @@
       '</fieldset><p class="subtle">Изменятся только будущие задания. Бокс и гири по-прежнему чередуются. Лимит — 30 минут.</p>'+
       '<button class="button" type="submit">Сохранить цель '+icon('check')+'</button></form></details>';
   }
+  const tierNames=['Базовый','Рабочий','Сложный','Продвинутый'];
+  const tierLabel=n=>n+' · '+tierNames[n-1];
+  const bellOptions=chosen=>C.bellPaths.map(path=>'<optgroup label="'+esc(path.name)+'">'+
+    path.ids.map((id,i)=>'<option value="'+id+'" '+(id===chosen?'selected':'')+'>'+(i+1)+' · '+
+      esc(C.bellComplexes[id].name)+'</option>').join('')+'</optgroup>').join('');
   function pairPicker(s,forecast) {
     const {main,manual}=M.bellFocus(s);
     const name=id=>esc(C.bellComplexes[id].name);
-    const options=id=>Object.keys(C.bellComplexes).filter(k=>k!==C.benchmark).map(k=>
-      '<option value="'+k+'" '+(k===id?'selected':'')+'>'+name(k)+'</option>').join('');
     const count=id=>forecast.days.filter(d=>d.id===id && !d.done).length;
     return '<details class="goal-picker sources" id="pair-picker"><summary><span>Основные комплексы'+
       '<span class="dose">'+main.map(name).join(' · ')+'</span></span>'+icon('down')+'</summary>'+
-      '<p>'+(manual?'Твой выбор до конца цикла.':'Подобрали по цели и прошлым занятиям.')+
-      ' В обычном цикле каждый из двух комплексов повторяется четыре раза. Ещё четыре занятия займут другие комплексы и два — замеры.</p>'+
+      '<p>'+(manual?'Пара закреплена до конца цикла. Верни автоматический выбор, чтобы переходить к новым комплексам.':
+        'Дважды подряд пройди комплекс с чистой техникой и усилием до 6 из 10 на одном объёме от 3 из 5. Тогда перейдёшь на следующий уровень, если он есть. Можно закрепить пару вручную.')+'</p>'+
       '<form id="pair-form">'+main.map((id,i)=>'<label class="field">'+(i?'Второй':'Первый')+
-        ' комплекс<select name="complex">'+options(id)+'</select></label>').join('')+
+        ' комплекс<select name="complex">'+bellOptions(id)+'</select></label>').join('')+
       '<p class="form-error" id="pair-error" role="alert"></p>'+
       '<p class="subtle">Впереди по текущему плану · '+main.map(id=>name(id)+' × '+count(id)).join(', ')+
       '. Изменятся только будущие задания. В новом цикле снова подберём пару автоматически.</p>'+
-      '<button class="button" type="submit">Выбрать до конца цикла '+icon('check')+'</button>'+
+      '<button class="button" type="submit">Закрепить до конца цикла '+icon('check')+'</button>'+
       (manual?'<button class="text-btn" type="submit" value="auto">Вернуть автоматический выбор</button>':'')+
       '</form></details>';
   }
@@ -490,7 +493,7 @@
     return '<div class="bell-list">'+t.moves.map((id,j)=>{
       const item=byId.get(id), counts=t.rows.map(row=>row[j]);
       const same=counts.every(n=>n===counts[0]);
-      const ladder=!same && counts.every((n,i)=>n===counts[0]-i);
+      const ladder=!same && counts.at(-1)===1 && counts.every((n,i)=>n===counts[0]-i);
       const n=counts[0], unit=id.endsWith('-march')?' · шаги':'';
       const number=same ? (item.side?n+'+'+n:n) : ladder ? n+'→1' : Math.min(...counts)+'–'+Math.max(...counts);
       const detail=unit+(item.side?(id==='bird-dog'?' · чередуй стороны':' · справа, слева'):'');
@@ -501,11 +504,20 @@
     }).join('')+'</div>';
   }
   function bellSource(t) {
+    if (t.refs) return '<p>'+esc(t.method)+'</p><p class="subtle">Авторский комплекс «Раундов». В пособиях описаны принципы или отдельные движения. Порядок и объём подобраны для двух гирь по 12 кг.</p>'+references(t.refs);
     return '<p>'+esc(t.method)+'</p><p class="subtle">Домашняя адаптация по материалам '+
       sourceLink({title:t.source,url:t.url})+'. Вес и правила прогрессии выбраны для «Раундов».</p>';
   }
+  function bellNext(id) {
+    const stage=M.bellStage(id);
+    if (!stage) return '';
+    return '<p class="subtle">'+(stage.next?'Следующий уровень · '+esc(C.bellComplexes[stage.next].name):
+      'Последний уровень направления. После освоения в новом цикле приоритет у других направлений.')+'</p>';
+  }
+  const volumeLabel=n=>'Объём '+n+' из 5';
   function bellDay(s,p,{picker,meta,logged,canStart,doneToday,next,brief}) {
     const t=bellTask(p), control=t.id===C.benchmark;
+    const stage=M.bellStage(t.id);
     const entry=s.history.find(h=>h.date===p.date);
     const previous=s.history.filter(h=>h.plan?.routine===t.id && h.bell && h.date<p.date &&
       h.plan.bell.level===p.bell.level).sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
@@ -516,11 +528,13 @@
       '<button class="button" type="button" data-action="start-bell">'+icon('play')+(control?'Начать замер':'Начать тренировку')+'</button></div>':
       logged?'<button type="button" class="text-btn" data-action="history">Посмотреть запись '+icon('right')+'</button>':
         '<button type="button" class="text-btn" data-action="today">'+icon('left')+'К плану на сегодня</button>';
-    const details='<p class="bell-volume">'+bellVolume(t)+'</p>'+bellList(t)+
+    const details=(control?'':'<p class="subtle">'+esc(stage.path.name)+' · Уровень '+tierLabel(stage.tier)+'</p>')+
+      '<p class="bell-volume">'+bellVolume(t)+'</p>'+bellList(t)+
       '<p class="bell-pause">'+icon('clock')+bellRest(t)+'</p>'+
       (canStart?cameraOption(true,false,t):'')+
       '<p class="subtle">Разминка 5 мин · работа до '+t.limit/60+' мин · заминка&nbsp;5&nbsp;мин</p>'+
-      '<p class="plan-note"><strong>'+(control?'Контроль на время':'Ступень '+p.bell.level+' из 5')+'.</strong> '+esc(p.why)+'</p>'+
+      '<p class="plan-note"><strong>'+(control?'Контроль на время':volumeLabel(p.bell.level))+'.</strong> '+esc(p.why)+'</p>'+
+      (control || doneToday?'':bellNext(t.id))+
       (previous?'<p class="subtle">Прошлый результат · '+pretty(previous.date)+' · '+esc(bellSummary(previous))+'</p>':'')+
       '<p>Все паузы входят во время. Учитывай только чистые повторы. Без камеры отмечай круг кнопкой, когда поставишь гири на пол.</p>'+
       '<p class="subtle">Оставь приложение открытым. При боли, головокружении или потере контроля остановись.</p>'+
@@ -536,15 +550,15 @@
   function bellFormat(s) {
     const active=M.bellMode(s);
     return '<details class="goal-picker sources"><summary><span>Гири · '+(active?'На время':'По подходам')+'</span>'+icon('down')+'</summary>'+
-      '<p>На время — замер Bell Basics Five и девять комплексов. По подходам — занятия по пособиям с личными максимумами. Камера доступна в обоих режимах.</p>'+
+      '<p>На время — замер Bell Basics Five и 24 комплекса четырёх уровней. По подходам — занятия по пособиям с личными максимумами. Камера доступна в обоих режимах.</p>'+
       '<button type="button" class="text-btn" data-bell-mode="'+(active?'classic':'timed')+'">'+
       (active?'Перейти на подходы':'Перейти на время')+icon('right')+'</button></details>';
   }
   function bellRules() {
     return '<p><strong>Гири на время.</strong> Пройди Bell Basics Five. Повторный замер появится в первый подходящий силовой день через 14 дней. Сравниваем пять полных кругов с той же техникой. Если оба раза истекло 20 минут, сравним число повторов.</p>'+
-      '<p>После первого ровного замера с усилием до 7 из 10 начнём со ступени 3, если осталось две минуты, или со ступени 2, если меньше. При запасе от четырёх минут и усилии до 5 начнём со ступени 4.</p>'+
-      '<p>У каждого комплекса своя ступень. Два полных занятия на одной ступени с чистой техникой и усилием до 6 из 10 подряд дают прибавку. После тяжёлого или неполного занятия снижаем объём этого комплекса. При усталости облегчаем и ближайшие занятия.</p>'+
-      '<p>Следующий замер уточняет старт для новых комплексов. Если время улучшилось хотя бы на 3% без роста усилия или за то же время стало легче, старт поднимется на ступень. В знакомых комплексах важнее твои результаты в них.</p>'+
+      '<p><strong>Уровень</strong> определяет набор движений. В шести направлениях по четыре уровня. Например, после «Минотавра» идёт «Мах и тяга по сторонам». Смена упражнений важнее дополнительных повторов.</p>'+
+      '<p><strong>Объём</strong> показывает, сколько кругов и повторов предстоит. У каждого комплекса пять вариантов объёма. После двух полных выполнений подряд на одном объёме с чистой техникой и усилием до 6 из 10 поднимем объём с 1 до 2 или с 2 до 3. При объёме от 3 предложим следующий уровень, если он есть. После четвёртого в новом цикле дадим приоритет другим направлениям. Тяжёлое или неполное занятие уменьшит объём. Во время разгрузки переход подождёт.</p>'+
+      '<p>Первый замер подбирает старт. В знакомых комплексах учитываем свои результаты в каждом. Закреплённая вручную пара сохраняется до конца цикла. В автоматическом режиме она меняется по мере освоения.</p>'+
       '<p>Это правила подбора нагрузки для «Раундов». Замер показывает силовую выносливость в этом комплексе. Максимумы отдельных упражнений храним отдельно.</p>';
   }
   function bellLibrary(s,active) {
@@ -553,25 +567,34 @@
     const plan=available && M.plan({...available,bellMode:'timed',bellChoice:undefined},now);
     const past=s.history.filter(h=>h.date<=now).sort((a,b)=>a.date.localeCompare(b.date));
     const pair=M.bellMode(s)?M.bellFocus(s).main:[];
+    function card(id) {
+      const control=id===C.benchmark;
+      const load=M.bellLoad(past,id);
+      const today=available && !control && M.plan({...available,bellMode:'timed',bellChoice:{date:now,id}},now);
+      const t=M.bellTask(id,control?3:today?.bell?.level||load.level);
+      const tier=M.bellStage(id)?.tier;
+      const label=control?'Контрольный замер':(pair.includes(id)?'Основной · ':'')+'Уровень '+tierLabel(tier);
+      const choose=available && (!control || plan?.routine===id);
+      return '<details class="routine" data-complex="'+id+'" data-tier="'+(tier||'')+'"><summary class="routine-head"><span><strong>'+esc(t.name)+'</strong>'+
+        '<span class="dose">'+label+'</span><span class="dose">'+bellVolume(t)+' · до&nbsp;'+(10+t.limit/60)+'&nbsp;мин</span></span><span class="chev">'+icon('down')+'</span></summary>'+
+        '<div class="routine-body">'+(control?'':'<p><strong>'+volumeLabel(t.level)+'.</strong> '+esc(today?.why||load.why)+(today?.reduced?' Обычный объём — '+load.level+'.':'')+'</p>')+
+        bellList(t)+'<p class="bell-pause">'+bellRest(t)+'</p>'+bellSource(t)+bellNext(id)+cameraLink(true,t)+
+        (choose?'<button class="button" type="button" data-bell="'+id+'">'+(M.bellMode(s)?'Выбрать на сегодня':'Включить гири на время и выбрать')+icon('arrow')+'</button>':
+          control&&available?'<p>Замер появится в расписании через две недели после предыдущего, когда восстановишься.</p>':'')+
+        '</div></details>';
+    }
     return '<section class="routine-group bell-library"><h2 id="bell-library" tabindex="-1">Гири на время</h2>'+
-      '<p class="subtle">Один контрольный замер и 9 комплексов с индивидуальной нагрузкой. '+
+      '<p class="subtle">24 комплекса и один контрольный замер. '+
       (available?'Выбор заменит только сегодняшнее задание.':'Выбрать комплекс на сегодня можно в программе на месяц до начала занятия.')+'</p>'+
       '<details class="sources"><summary>Как растёт нагрузка '+icon('down')+'</summary>'+bellRules()+'</details>'+
-      '<div class="routine-list">'+Object.keys(C.bellComplexes).map(id=>{
-        const control=id===C.benchmark;
-        const load=M.bellLoad(past,id);
-        const today=available && !control && M.plan({...available,bellMode:'timed',bellChoice:{date:now,id}},now);
-        const t=M.bellTask(id,control?3:today?.bell?.level||load.level);
-        const label=control?'Контрольный замер':(pair.includes(id)?'Основной · ':'')+'Ступень '+t.level+' из 5';
-        const choose=available && (!control || plan?.routine===id);
-        return '<details class="routine"><summary class="routine-head"><span><strong>'+esc(t.name)+'</strong>'+
-          '<span class="dose">'+label+'</span><span class="dose">'+bellVolume(t)+' · до&nbsp;'+(10+t.limit/60)+'&nbsp;мин</span></span><span class="chev">'+icon('down')+'</span></summary>'+
-          '<div class="routine-body">'+(control?'':'<p>'+esc(today?.why||load.why)+(today?.reduced?' Обычная ступень — '+load.level+'.':'')+'</p>')+
-          bellList(t)+'<p class="bell-pause">'+bellRest(t)+'</p>'+bellSource(t)+cameraLink(true,t)+
-          (choose?'<button class="button" type="button" data-bell="'+id+'">'+(M.bellMode(s)?'Выбрать на сегодня':'Включить гири на время и выбрать')+icon('arrow')+'</button>':
-            control&&available?'<p>Замер появится в расписании через две недели после предыдущего, когда восстановишься.</p>':'')+
-          '</div></details>';
-      }).join('')+'</div></section>';
+      '<div class="bell-filters"><label class="field">Направление<select id="bell-path"><option value="">Все</option>'+
+      C.bellPaths.map((path,i)=>'<option value="'+i+'">'+esc(path.name)+'</option>').join('')+
+      '</select></label><label class="field">Уровень<select id="bell-tier"><option value="">Все</option>'+
+      tierNames.map((name,i)=>'<option value="'+(i+1)+'">'+tierLabel(i+1)+'</option>').join('')+
+      '</select></label></div><p class="subtle" role="status" id="bell-found"></p>'+
+      '<div class="routine-list" data-control>'+card(C.benchmark)+'</div>'+
+      C.bellPaths.map((path,i)=>'<div class="bell-group" data-path="'+i+'"><h3>'+esc(path.name)+'</h3>'+
+        '<div class="routine-list">'+path.ids.map(card).join('')+'</div></div>').join('')+'</section>';
   }
 
   function todayPage() {
@@ -1309,8 +1332,7 @@
     }).join('');
   }
   function bellProbeOptions(task) {
-    const options=Object.entries(C.bellComplexes).map(([id,t])=>
-      '<option value="'+id+'"'+(id===task.id?' selected':'')+'>'+esc(t.name)+'</option>').join('');
+    const options='<option value="'+C.benchmark+'" '+(task.id===C.benchmark?'selected':'')+'>Bell Basics Five</option>'+bellOptions(task.id);
     const rounds=task.roundCount>1?'<div class="probe-pick"><span aria-hidden="true">Круг '+task.round+' из '+task.roundCount+'</span>'+
       icon('down')+'<select id="probe-round" aria-label="Пробный круг" autocomplete="off">'+
       Array.from({length:task.roundCount},(_,i)=>'<option value="'+(i+1)+'"'+(task.round===i+1?' selected':'')+'>Круг '+(i+1)+'</option>').join('')+
@@ -2143,7 +2165,7 @@
     const r=h.bell;
     return '<div class="bell-entry"><strong>'+esc(bellSummary(h))+'</strong><p class="dose">'+
       (r.limiter==='none'?'Остался запас':'Ограничение темпа · '+M.bellLimiters[r.limiter])+
-      (h.plan.routine===C.benchmark?'':' · Ступень '+h.plan.bell.level+' из 5')+'</p>'+lapReport(h)+'</div>';
+      (h.plan.routine===C.benchmark?'':' · Уровень '+M.bellStage(h.plan.routine).tier+' · '+volumeLabel(h.plan.bell.level))+'</p>'+lapReport(h)+'</div>';
   }
   function bellReview(history) {
     const records=history.filter(h=>h.bell && h.plan.routine===C.benchmark);
@@ -2177,7 +2199,7 @@
       bellEntry(latest)+'<p class="subtle">'+comparison+'</p>'+
       (next?'<button class="month-row next-lesson" type="button" data-open-date="'+next.date+'"><span><span class="dose">Ближайшие гири · '+pretty(next.date)+'</span><strong>'+
         esc(next.title)+'</strong><span class="dose">'+bellVolume(bellTask(next))+
-        (next.routine===C.benchmark?'':' · Ступень '+next.bell.level+'/5')+'</span></span>'+icon('right')+'</button><p class="subtle">'+esc(next.why)+'</p>':'')+
+        (next.routine===C.benchmark?'':' · Уровень '+M.bellStage(next.routine).tier+' · '+volumeLabel(next.bell.level))+'</span></span>'+icon('right')+'</button><p class="subtle">'+esc(next.why)+'</p>':'')+
       (next && next.routine!==C.benchmark?'<p class="dose">Повторный замер '+(repeat?'· '+pretty(repeat.date):'не раньше '+pretty(M.addDays(latest.date,14)))+'</p>':'')+'</section>';
   }
 
@@ -2770,6 +2792,21 @@
     else if (Object.hasOwn(views,a)) go(a);
   });
   document.addEventListener('change',e=>{
+    if (e.target.matches('#bell-path,#bell-tier')) {
+      closePlanDemo();
+      const path=main.querySelector('#bell-path').value,tier=main.querySelector('#bell-tier').value;
+      const library=main.querySelector('.bell-library');
+      library.querySelector('[data-control]').hidden=!!(path || tier);
+      let n=0;
+      for (const group of library.querySelectorAll('.bell-group')) {
+        group.hidden=!!path && group.dataset.path!==path;
+        for (const card of group.querySelectorAll('[data-tier]')) {
+          card.hidden=!!tier && card.dataset.tier!==tier;
+          if (!group.hidden && !card.hidden) n++;
+        }
+      }
+      library.querySelector('#bell-found').textContent=path || tier ? 'Найдено · '+n+' '+plural(n,'комплекс','комплекса','комплексов'):'';
+    }
     if (e.target.name==='confirmCamera') fillCameraPairs(e.target.closest('.result-row'));
     if (e.target.matches('#check-start select')) {
       const form=e.target.form;

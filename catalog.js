@@ -13,6 +13,16 @@ globalThis.RoundsCatalog = {
   monthBells: ['bell-circuit','bell-sets','minute-stations'],
   // These are home adaptations. Counts are per side for single-arm work.
   benchmark:'basics-five',
+  // Difficulty is a change of task. The five doses of each task remain
+  // available for recovery and to replay a saved workout exactly.
+  bellPaths:[
+    {name:'Круговая сила',ids:['support','minotaur','wave','double-chain']},
+    {name:'Присед и тяга',ids:['target','goblet','pause-row','squat-pull']},
+    {name:'Хват и переноски',ids:['single-carry','eagle','paired-carry','mixed-carry']},
+    {name:'Махи и темп',ids:['short-swing','climb','byob','swing-wave']},
+    {name:'Устойчивость корпуса',ids:['floor','core','stable','diagonal']},
+    {name:'Смена положений',ids:['rise','humane','sprint','turnover']},
+  ],
   bellComplexes:{
     'basics-five':{
       name:'Bell Basics Five', moves:['double-deadlift','goblet-squat','row'], rest:60,
@@ -63,6 +73,83 @@ globalThis.RoundsCatalog = {
       name:'Bring Your Own Bell',moves:['swing','goblet-squat','suitcase-march'],rest:60,
       method:'После махов и приседов пройди с гирей справа, поставь её и повтори слева. Если места мало, маршируй на месте. Один шаг — один повтор. Не наклоняй корпус к гире.',
       source:'Колин Стюарт · StrongFirst',url:'https://www.strongfirst.com/group-exercise-class-kettlebell-training/#:~:text=Bring%20your%20own',
+    },
+    // Original home circuits. References describe the training method or
+    // a specific movement, never the prescription of the entire circuit.
+    support:{
+      name:'Тяга и упор',moves:['double-deadlift','pushup','goblet-squat'],rest:60,
+      method:'Чередуй тягу, отжимания и присед в одинаковых кругах. Перед выходом в упор отойди от гирь. Сравни последние отжимания с первыми по глубине.',
+      refs:[['polyakov','с. 38–39, круговая тренировка и отжимания']],
+    },
+    wave:{
+      name:'Мах и тяга по сторонам',moves:['swing','goblet-squat','row','pushup'],rest:45,
+      method:'Чередуй короткие и длинные серии махов. После приседов выполни тягу к поясу справа и слева, поставь гирю и перейди к отжиманиям. Задача — не разворачивать плечи в тяге даже после длинной серии.',
+      refs:[['polyakov','с. 37–39, смена методов и работа по кругу']],
+    },
+    'double-chain':{
+      name:'Две гири и одна',moves:['pair-squat','pushup','swing','row','farmer-march'],rest:60,
+      method:'Приседай с двумя гирями по бокам. Поставь их и отойди для отжиманий. Махи и тяги выполняй с одной гирей. Снова возьми обе для марша. Следи, чтобы после смены веса шаг оставался ровным.',
+      refs:[['zaitsev','с. 24, № 17, присед с двумя гирями'],['polyakov','с. 38–39, круговой метод']],
+    },
+    'pause-row':{
+      name:'Присед с паузой и тяга одной рукой',moves:['double-deadlift','goblet-hold','row'],rest:60,
+      method:'После становой оставь одну гирю для приседа с паузой. Удержи низ две секунды. В следующем круге добавится тяга к поясу каждой рукой. Сверь наклон корпуса справа и слева.',
+      refs:[['vorotyntsev','PDF 171–172, последовательное выполнение по станциям']],
+    },
+    'squat-pull':{
+      name:'Силовая волна',moves:['pair-squat','bell-row','swing','pushup'],rest:60,
+      method:'В нечётных кругах больше приседов с двумя гирями, в чётных — тяг одной гири к животу. Поставь гирю после махов и отойди для отжиманий. Сохраняй глубину приседа при смене акцента.',
+      refs:[['zaitsev','с. 24, № 17, медленный присед'],['polyakov','с. 38–39, круговой метод']],
+    },
+    'single-carry':{
+      name:'Марш с одной гирей',moves:['goblet-squat','suitcase-march'],rest:60,
+      method:'Сделай присед с гирей у груди. Поставь гирю и возьми её в правую руку для марша. Через пол повтори слева. Задача — держать плечи на одном уровне.',
+      refs:[['vorotyntsev','PDF 168–169, повторная работа с отдыхом']],
+    },
+    'paired-carry':{
+      name:'Присед, тяга и марш',moves:['pair-squat','row','farmer-march'],rest:60,
+      method:'После приседов с двумя гирями сделай тягу одной рукой с обеих сторон. Вновь возьми обе гири для марша. Держи корпус прямо, даже когда устают кисти.',
+      refs:[['zaitsev','с. 24, № 17, присед с двумя гирями'],['vorotyntsev','PDF 171–172, круговой метод']],
+    },
+    'mixed-carry':{
+      name:'Хват со сменой руки',moves:['bell-row','pair-squat','suitcase-march','pushup'],rest:45,
+      method:'После тяги и приседов перейди от двух гирь к маршу с одной. Меняй руку через пол. В каждом новом круге шагов больше. Заверши круг отжиманиями в стороне от гирь.',
+      refs:[['polyakov','с. 38–39, круговой метод и отжимания']],
+    },
+    'short-swing':{
+      name:'Махи и марш',moves:['swing','farmer-march'],rest:60,limit:900,
+      method:'Выполни одинаковые серии махов одной гирей до груди. Поставь гирю и возьми обе для марша. Удерживай одну высоту маха и длину шага от круга к кругу.',
+      refs:[['vorotyntsev','PDF 168–169, повторный метод']],
+    },
+    'swing-wave':{
+      name:'Махи со сменой темпа',moves:['swing','step-burpee','goblet-hold','suitcase-march'],rest:45,
+      method:'После длинной серии махов идёт короткая. Убери гирю с пути и перейди в упор шагом. В приседе задержись на две секунды. Марш с гирей в одной руке завершает круг. Проверь, сохраняется ли пауза после махов.',
+      refs:[['vorotyntsev','PDF 171–172, чередование станций']],
+    },
+    floor:{
+      name:'Присед и равновесие',moves:['goblet-squat','bird-dog','bell-row'],rest:60,
+      method:'После приседа поставь гирю в стороне. На четвереньках поочерёдно вытяни противоположные руку и ногу. Затем встань и тяни гирю к животу. Удерживай таз без разворота.',
+      refs:[['vorotyntsev','PDF 171–172, круговой метод']],
+    },
+    stable:{
+      name:'Пауза и опора',moves:['goblet-hold','row','pushup','bird-dog'],rest:45,
+      method:'Начни с двухсекундной паузы в приседе. Тягу выполни каждой рукой. Поставь гирю, отойди, сделай отжимания и выйди на четвереньки. Не меняй положение поясницы при вытяжении руки и ноги.',
+      refs:[['polyakov','с. 38–39, круговая работа с весом и без него']],
+    },
+    diagonal:{
+      name:'Диагональ с переноской',moves:['swing','suitcase-march','pushup','bird-dog','pair-squat'],rest:60,
+      method:'Перейди от махов к маршу с гирей по очереди справа и слева. Поставь гирю, отойди и выполни два движения на полу. Заверши круг приседом с двумя гирями. Контролируй положение корпуса при каждой смене опоры.',
+      refs:[['zaitsev','с. 24, № 17, присед с двумя гирями'],['vorotyntsev','PDF 171–172, круговой метод']],
+    },
+    rise:{
+      name:'Тяга и выход в упор',moves:['double-deadlift','step-burpee'],rest:60,limit:900,
+      method:'Выполни тягу двух гирь с пола. Оставь гирям достаточно места и перейди в упор по одной ноге. Вернись тем же путём. Сохрани контролируемую постановку гирь во всех кругах.',
+      refs:[['vorotyntsev','PDF 168–169, повторная работа с отдыхом']],
+    },
+    turnover:{
+      name:'Из упора в тягу',moves:['swing','step-burpee','bell-row','goblet-squat'],rest:45,
+      method:'В каждом следующем круге меньше махов и больше приседов. Между ними отойди от гири для бёрпи без прыжка, затем вернись к тяге. Удерживай наклон в тяге после выхода из упора.',
+      refs:[['polyakov','с. 37–39, смена упражнений и круговой метод']],
     },
   },
   // Only for self-paced circuits. These movements have no single-set max test.

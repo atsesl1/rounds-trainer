@@ -624,6 +624,7 @@
     if (!Object.hasOwn(bellComplexes,id) || !Number.isInteger(level) || level<1 || level>5) return;
     const def=bellComplexes[id], pick=(...values)=>values[level-1];
     const rounds=(n,make)=>Array.from({length:n},(_,i)=>make(i,n-i));
+    const sets=pick(3,3,4,4,5), reps=level+3;
     let rows;
     switch (id) {
       case benchmark: rows=rounds(5,()=>[10,8,6]); break;
@@ -640,6 +641,21 @@
         break;
       }
       case 'byob': rows=rounds(pick(3,4,5,5,6),()=>[pick(6,8,10,12,12),pick(4,5,6,7,7),pick(6,8,10,12,12)]); break;
+      case 'support': rows=rounds(sets,()=>[reps+2,reps,reps]); break;
+      case 'wave': rows=rounds(sets,i=>[reps+2+i%2*4,reps,reps-1,reps+1]); break;
+      case 'double-chain': rows=rounds(sets,()=>[reps,reps+1,reps+2,reps-2,reps*2]); break;
+      case 'pause-row': rows=rounds(sets,i=>[reps+2,reps-1,reps-2+i]); break;
+      case 'squat-pull': rows=rounds(sets,i=>[reps+1-i%2*2,reps-1+i%2*2,reps+3,reps]); break;
+      case 'single-carry': rows=rounds(sets,()=>[reps,reps+2]); break;
+      case 'paired-carry': rows=rounds(sets,()=>[reps,reps-1,2*reps+4]); break;
+      case 'mixed-carry': rows=rounds(sets,i=>[reps+1,reps,reps+i,reps]); break;
+      case 'short-swing': rows=rounds(sets,()=>[reps+2,2*reps]); break;
+      case 'swing-wave': rows=rounds(sets,i=>[reps+6-i%2*4,reps-2,reps-1,reps]); break;
+      case 'floor': rows=rounds(sets,()=>[reps,reps-2,reps+1]); break;
+      case 'stable': rows=rounds(sets,()=>[reps-1,reps,reps+1,reps-2]); break;
+      case 'diagonal': rows=rounds(sets,()=>[reps+2,reps,reps,reps-2,reps-1]); break;
+      case 'rise': rows=rounds(sets,()=>[reps+2,reps-2]); break;
+      case 'turnover': rows=rounds(sets,i=>[reps+8-2*i,reps-2,reps,reps-1+i]); break;
     }
     const sides=def.moves.map(key=>['row','suitcase-march','bird-dog'].includes(key)?2:1);
     const sizes=rows.map(row=>row.reduce((sum,n,j)=>sum+n*sides[j],0));
@@ -741,8 +757,16 @@
 
   // Reserve at the cap is a dosing rule for this app, not an athletic norm.
   // Never trade worse form or higher effort for a faster clock.
+  function bellStage(id) {
+    const path=RoundsCatalog.bellPaths.find(p=>p.ids.includes(id));
+    if (!path) return;
+    const index=path.ids.indexOf(id);
+    return {path,tier:index+1,previous:path.ids[index-1],next:path.ids[index+1]};
+  }
+
   function bellLoad(history,id) {
-    let level=2, previous, streak=0, trained=false;
+    let level=2, previous, streak=0, trained=false, ready=false;
+    const stage=bellStage(id);
     let why='До первого замера начинаем с сокращённого объёма.';
     for (const h of history) {
       const r=h.bell;
@@ -777,12 +801,17 @@
       }
       if (!id || h.plan.routine!==id) continue;
       const actual=h.plan.bell.level;
+      if (h.plan.reduced && !bellHard(h)) {
+        if (!ready) streak=0;
+        continue;
+      }
+      ready=false;
       if (bellHard(h)) {
         level=Math.max(1,(h.plan.reduced ? level : actual)-1);
         trained=!!previous;
         why='Этот комплекс дался тяжело или остался незавершённым. Берём меньший объём.';
         streak=0;
-      } else if (h.plan.reduced || !previous) {
+      } else if (!previous) {
         streak=0;
       } else {
         // Old diaries used a shared level. Resume at the dose actually performed.
@@ -790,52 +819,74 @@
         level=actual;
         trained=true;
         streak=bellEasy(h) ? streak+1 : 0;
-        if (streak===2 && level<5) {
+        if (streak>=2 && level>=3) {
+          ready=true;
+          why=stage?.next?'Готов к новому комплексу «'+RoundsCatalog.bellComplexes[stage.next].name+'». Объём здесь сохраняем.':
+            'Освоен четвёртый уровень. Сохраняем объём. В новом цикле приоритет у других направлений.';
+        } else if (streak===2) {
           level++;
           streak=0;
           why='Дважды прошёл этот комплекс с чистой техникой и усилием до 6 из 10. Добавили одну ступень.';
-        } else if (level===5) {
-          why='Верхняя ступень для этого веса. Следи за ровностью темпа и усилием.';
         } else if (streak===1) {
-          why='Ещё одно полное выполнение этого комплекса с чистой техникой и усилием до 6 из 10 даст прибавку.';
-        } else why='Повтори свой объём в этом комплексе. Для прибавки нужны два лёгких выполнения подряд.';
+          why='Ещё одно полное выполнение с чистой техникой и усилием до 6 из 10 '+(level<3?'увеличит объём.':
+            stage?.next?'откроет комплекс «'+RoundsCatalog.bellComplexes[stage.next].name+'».':'закрепит четвёртый уровень.');
+        } else why='Повтори свой объём в этом комплексе. Для перехода нужны два лёгких выполнения подряд.';
       }
     }
-    return {level,why,previous};
+    if (!trained && stage?.tier>=3 && level>3) {
+      level=3;
+      why='Первое занятие с более сложными движениями. Начинаем с обычного объёма.';
+    }
+    return {level,why,previous,ready,trained,streak};
   }
 
   function bellFocus(state,history=state.history) {
-    const {benchmark,bellComplexes}=globalThis.RoundsCatalog;
-    const all=Object.keys(bellComplexes).filter(k=>k!==benchmark);
+    const {bellPaths}=globalThis.RoundsCatalog;
     const goal=goalOf(state);
-    const order=goal==='strength'?['minotaur','eagle','goblet','target','core','byob','climb','humane','sprint']:
-      goal==='endurance'?['minotaur','climb','byob','humane','sprint','core','eagle','goblet','target']:all;
-    // Fix the rotation at the start of the cycle. Saving a new result must
-    // not silently replace the two complexes that the athlete is practising.
-    const prior=history.filter(h=>h.bell && h.date<state.month && !benchmarkDay(h)).sort((a,b)=>a.date.localeCompare(b.date));
-    const last=id=>prior.findLast(h=>h.plan.routine===id);
+    const order=goal==='strength'?[0,2,1,4,3,5]:goal==='endurance'?[0,3,5,4,2,1]:[0,1,2,3,4,5];
+    // The two directions are stable within the cycle. Only a confirmed result
+    // can earn the next exercise sequence, never a forecast or a camera probe.
+    const logs=history.filter(h=>h.bell).sort((a,b)=>a.date.localeCompare(b.date));
+    const before=logs.filter(h=>h.date<state.month);
+    const prior=before.filter(h=>!benchmarkDay(h));
+    const last=path=>prior.findLast(h=>path.ids.includes(h.plan.routine));
     const recent=prior.slice(-12);
-    function penalty(id) {
-      const h=last(id);
+    function penalty(path) {
+      const h=last(path);
       if (!h) return 0;
-      if (h.fit==='dislike') return 4;
-      if (bellHard(h) || h.bell.quality!=='clean') return 3;
-      return recent.filter(e=>e.plan.routine===id).length>=3 ? 2 : 0;
+      if (h.fit==='dislike') return 12;
+      if (bellHard(h) || h.bell.quality!=='clean') return 10;
+      const frequent=days=>days.filter(e=>path.ids.includes(e.plan.routine)).length>=3;
+      const mastered=h.plan.routine===path.ids.at(-1) && bellLoad(before,h.plan.routine).ready;
+      // After all six tracks are mastered, still rotate the two main places.
+      return (mastered?4:0)+(frequent(recent)?2:0)+(frequent(prior.slice(-24,-12))?1:0);
     }
-    const ranked=order.slice().sort((a,b)=>penalty(a)-penalty(b));
+    const ranked=order.map(i=>bellPaths[i]).sort((a,b)=>penalty(a)-penalty(b));
+    const first=logs.find(benchmarkDay);
+    const base=first?bellLoad([first]).level:2;
+    const stepping=new Map();
+    function current(path) {
+      const attempts=logs.filter(h=>!h.plan.reduced && path.ids.includes(h.plan.routine));
+      const index=attempts.length ? Math.max(...attempts.map(h=>path.ids.indexOf(h.plan.routine))) :
+        base===1?0:base>=4?2:1;
+      const id=path.ids[index], next=path.ids[index+1];
+      if (!next || !bellLoad(logs,id).ready) return id;
+      stepping.set(next,id);
+      return next;
+    }
     const chosen=state.bellPair;
     const manual=!!state.month && chosen?.month===state.month && Array.isArray(chosen.ids) && chosen.ids.length===2 &&
-      chosen.ids[0]!==chosen.ids[1] && chosen.ids.every(id=>all.includes(id));
-    const main=manual ? chosen.ids : ranked.slice(0,2);
-    const extras=ranked.filter(id=>!main.includes(id)).sort((a,b)=>
+      chosen.ids[0]!==chosen.ids[1] && chosen.ids.every(id=>bellStage(id));
+    const main=manual ? chosen.ids : ranked.slice(0,2).map(current);
+    const extras=ranked.filter(path=>!main.some(id=>path.ids.includes(id))).sort((a,b)=>
       Number(last(a)?.fit==='dislike')-Number(last(b)?.fit==='dislike') ||
-      (last(a)?.date||'').localeCompare(last(b)?.date||''));
-    return {main,manual,extras};
+      (last(a)?.date||'').localeCompare(last(b)?.date||'')).map(current);
+    return {main,manual,extras,stepping};
   }
 
   function bellQueue(state,history,projected) {
     const {benchmark,bellComplexes}=globalThis.RoundsCatalog;
-    const {main,extras}=bellFocus(state,history);
+    const {main,extras,stepping}=bellFocus(state,history);
     const actual=history.filter(h=>h.bell);
     const work=actual.filter(h=>h.plan.month===state.month && !benchmarkDay(h));
     let next=actual.findLast(benchmarkDay)?.date, index=work.length, last=work.at(-1)?.plan.routine;
@@ -845,16 +896,17 @@
     return (date,due,number)=>{
       const choice=state.bellChoice;
       const selected=choice?.date===date && typeof choice.id==='string' && Object.hasOwn(bellComplexes,choice.id) && choice.id;
-      const ready=(!next || date>=addDays(next,14)) && ordinal(date)-ordinal(due)<7 &&
+      const rested=ordinal(date)-ordinal(due)<7 &&
         !(number===1 && difficult(history.at(-1))) && !(number<=2 && difficult(history.findLast(h=>h.kind==='strength'))) &&
         !recoveryLoad(history,date);
-      if (ready && (!selected || selected===benchmark)) {
+      if (rested && (!next || date>=addDays(next,14)) && (!selected || selected===benchmark)) {
         next=date;
         return benchmark;
       }
       const extra=extras[Math.floor(index/3)%extras.length];
       let id=selected && selected!==benchmark ? selected : main[index%3] || extra;
       if (!selected && last===id) id=extras.find(k=>k!==last && k!==extra);
+      if (!rested && !selected && stepping.has(id)) id=stepping.get(id);
       index++;
       last=id;
       return id;
@@ -869,8 +921,11 @@
       ahead<=2 && difficult(past.findLast(h=>h.kind==='strength')));
     const level=control ? 3 : reduced ? (fatigue?.soft ? Math.max(1,load.level-1) : 1) : load.level;
     const task=bellTask(day.id,level);
-    const why=control ? (load.previous?'Повторный замер. Сохрани те же гири, порядок и амплитуду.':'Первый замер задаст нагрузку для девяти комплексов. Максимумы заполнять не нужно.') :
-      reduced ? (gap?'После перерыва начни с меньшего объёма.':'Учитываем усталость. Сегодня облегчённый комплекс, без прибавки.') : load.why;
+    const previous=bellStage(day.id)?.previous;
+    const promoted=previous && !load.trained && bellLoad(past,previous).ready;
+    const why=control ? (load.previous?'Повторный замер. Сохрани те же гири, порядок и амплитуду.':'Первый замер задаст начальную нагрузку. Максимумы заполнять не нужно.') :
+      reduced ? (gap?'После перерыва начни с меньшего объёма.':'Учитываем усталость. Сегодня облегчённый комплекс, без прибавки.') :
+      promoted?'Дважды легко прошёл «'+RoundsCatalog.bellComplexes[previous].name+'» с чистой техникой. Переходим к новой связке.':load.why;
     return {date:day.date,daily:true,month:state.month,number:day.number,kind:'strength',goal:goalOf(state),
       title:task.name,routine:day.id,bell:{version:1,level},blocks:[],seconds:task.limit+600,minutes:task.limit/60+10,
       transition:0,nextStrength:addDays(day.date,2),reduced,restart:gap,why};
@@ -2270,5 +2325,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellPace, boxingPace, bellLoad, bellFocus, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, validMaximum, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellPace, boxingPace, bellLoad, bellStage, bellFocus, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, validMaximum, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

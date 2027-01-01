@@ -724,6 +724,11 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .pace-line strong { margin-inline-start: auto; text-align: right }
 .pace-line .dose { display: block }
 .bell-library > .sources { margin-block: 12px }
+.bell-filters { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 12px; margin-block: 12px 16px }
+.bell-filters select { background: var(--paper); color: var(--ink); text-overflow: ellipsis }
+#bell-found:not(:empty) { margin-top: 6px }
+.bell-group > h3 { margin: 24px 0 10px }
+@media (max-width: 24rem) { .bell-filters { grid-template-columns: auto } }
 .bell-library .button { margin-top: 16px }
 .bell-day .text-btn { justify-content: flex-start }
 .bell-log { margin-inline: auto; max-width: 32rem }
