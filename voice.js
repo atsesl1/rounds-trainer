@@ -116,5 +116,76 @@
     return {supported:supported || recorded, speak, stop, close};
   }
 
-  globalThis.RoundsVoice = {create};
+  // Commands live only in this workout. Never persist transcripts or enable
+  // recognition automatically from a stored preference or on page restore.
+  function commandName(text) {
+    const words=String(text).toLowerCase().replace(/[.,!?–—\s-]+/g,' ').trim().replace(/^тренер /,'');
+    return new Map([['пауза','pause'],['продолжай','resume'],['продолжить','resume'],
+      ['повтори','repeat'],['повтори команду','repeat'],['круг готов','lap']]).get(words);
+  }
+  const recognizer=()=>globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+  function listen(onCommand,status) {
+    const Engine=recognizer();
+    let active, restart, ended=false, lastCommand='', lastAt=0, failedStarts=0;
+    function stop(message='') {
+      if (ended) return;
+      ended=true;
+      clearTimeout(restart);
+      document.removeEventListener('visibilitychange',visibility);
+      window.removeEventListener('pagehide',leave);
+      const current=active;
+      active=null;
+      try { current?.abort(); } catch { /* Already ended. */ }
+      status(false,message);
+    }
+    const leave=()=>stop('Микрофон выключен. Для команд включи его снова.');
+    function visibility() { if (document.hidden) leave(); }
+    function start() {
+      if (ended) return;
+      if (document.hidden) return leave();
+      const began=Date.now();
+      try {
+        const rec=active=new Engine();
+        rec.lang='ru-RU';
+        rec.continuous=true;
+        rec.interimResults=false;
+        rec.maxAlternatives=1;
+        rec.onstart=()=>{ if (active===rec) status(true,''); };
+        rec.onresult=e=>{
+          if (rec!==active || document.hidden) return;
+          // A delayed batch must never trigger two laps or pause and resume together.
+          const i=e.results.length-1, result=e.results[i];
+          if (i<e.resultIndex || !result?.isFinal) return;
+          const name=commandName(result[0]?.transcript);
+          const now=Date.now();
+          if (!name || name===lastCommand && now-lastAt<(name==='lap'?4800:1200)) return;
+          lastCommand=name;
+          lastAt=now;
+          onCommand(name);
+        };
+        rec.onerror=e=>{
+          if (active!==rec || e.error==='no-speech') return;
+          stop(e.error==='not-allowed'||e.error==='service-not-allowed'?
+            'Нет доступа к микрофону или распознаванию. Пользуйся кнопками.':
+            'Голосовые команды отключены. Таймер доступен с экрана.');
+        };
+        rec.onend=()=>{
+          if (active!==rec) return;
+          active=null;
+          failedStarts=Date.now()-began<1800 ? failedStarts+1 : 0;
+          if (failedStarts>=2) return stop('Телефон остановил распознавание. Управляй кнопками.');
+          restart=setTimeout(start,350);
+        };
+        rec.start();
+      } catch {
+        stop('Не удалось включить микрофон. Управляй кнопками.');
+      }
+    }
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('pagehide',leave);
+    start();
+    return stop;
+  }
+
+  globalThis.RoundsVoice = {create,commandName,listen,canListen:()=>typeof recognizer()==='function'};
 })();

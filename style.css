@@ -14,7 +14,7 @@
   -webkit-font-smoothing: antialiased;
   scroll-padding-block: 10px calc(var(--nav) + 16px);
 }
-body:is([data-view="routines"],[data-view="history"]) {
+body:is([data-view="routines"],[data-view="history"],[data-view="form"]) {
   --paper: #f6f4fd;
   --ink: #241e39;
   --muted: #625975;
@@ -302,7 +302,7 @@ details[open] > summary .chev, .sources[open] > summary .icon { transform: rotat
 .day[aria-pressed="true"] { background: var(--accent); color: #fff }
 .day[aria-pressed="true"] span { color: inherit }
 
-body:is([data-view="routines"],[data-view="history"]) .view-title {
+body:is([data-view="routines"],[data-view="history"],[data-view="form"]) .view-title {
   font: normal clamp(min(2rem,16vw),7.8vw,2.5rem)/1.1 Georgia,serif;
   letter-spacing: -.03em;
 }
@@ -310,7 +310,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .chev { color: var(--accent); display: inline-flex }
 .routine-head > span:first-child { flex: 1; min-width: 0 }
 .routine-head strong, .routine-focus { display: block }
-.routine-head strong { font-size: 1.0625rem; line-height: 1.35; letter-spacing: -.015em }
+.routine-head strong, .form-empty h3 { font-size: 1.0625rem; line-height: 1.35; letter-spacing: -.015em }
 .routine-focus { margin-top: 5px; font-size: .9375rem; color: var(--accent); font-weight: 590; line-height: 1.4 }
 .routine-head .dose { margin-top: 4px; font-variant-numeric: tabular-nums }
 .month, .routine-list, .history-cards { border-top: 1px solid var(--line) }
@@ -378,6 +378,35 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .workout-fit input::placeholder { color: var(--muted); opacity: 1 }
 .next-workout > .subtle { margin-top: 14px }
 .history-tools { display: grid; gap: 12px; margin-block: 24px 12px }
+.form-month { margin-block: 18px 26px; font-variant-numeric: tabular-nums }
+.form-month h2, .form-trends h2 {
+  font: normal clamp(1.5rem,5vw,1.875rem)/1.15 Georgia,serif; letter-spacing: -.025em;
+}
+.form-month p { margin-top: 6px }
+.form-trends .check-picker { margin-top: 14px; max-width: 32rem }
+.form-trends [aria-pressed=true] { text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 2px }
+#form-charts { font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--line) }
+#form-charts > .dose { margin-block: 10px 16px }
+.form-metric, .form-empty { border-top: 1px solid var(--line) }
+.form-empty { padding-block: 16px }
+.form-empty p { margin-top: 6px }
+.form-metric[open] { padding-bottom: 20px }
+.form-choice {
+  position: relative; display: inline-flex; align-items: center; min-height: 44px;
+  margin-block: -6px 12px; font-size: .9375rem; font-weight: 650; color: var(--accent);
+}
+.form-choice select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 1rem }
+.form-choice:has(select:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px }
+.form-metric > p { margin-top: 6px }
+.form-values { display: block; font-size: 1.25rem; font-weight: 650; color: var(--accent); margin-top: 5px }
+.form-caption { display: flex; justify-content: space-between; gap: 2px 12px; flex-wrap: wrap; font-size: .875rem; color: var(--muted) }
+.form-caption strong { font-size: 1rem; color: var(--ink) }
+.form-plot { display: block; width: 100%; height: clamp(6rem,20vw,10rem); color: var(--accent) }
+.form-plot > * { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke }
+.form-plot .form-dots { stroke-width: 7 }
+.form-plot .form-grid { stroke: var(--line); stroke-width: 1 }
+.form-dates .history-row:first-of-type { border-top: 1px solid var(--line) }
+.form-dates .history-row strong { text-align: end; flex-shrink: 0 }
 .history-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-block: 12px; font-size: .9375rem; line-height: 1.4; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
 .history-row > * { min-width: 0 }
 .history-row .dose { margin-top: 2px }
@@ -830,7 +859,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .camera-monitor video { width: 32px; height: 32px; object-fit: cover; transform: scaleX(-1); border-radius: 10px }
 .camera-monitor:disabled { opacity: 1; font-weight: 500 }
 .camera-result { margin-block: 12px; padding-block: 10px; font-size: .9375rem; border-block: 1px solid var(--gong-divider); text-wrap: pretty }
-.player-stage .camera-result { font-size: 1.125rem; font-weight: 600 }
+.player-stage .camera-result { font-size: 1.125rem; font-weight: 600; white-space: pre-line; font-variant-numeric: tabular-nums }
 .pace-player[data-stage=rest]:has(.camera-monitor) .player-time { font-size: min(24vw,12dvh,7rem); margin-bottom: 8px }
 .pace-player[data-stage=rest]:has(.camera-monitor) .player-command { font-size: min(14vw,8dvh,4rem) }
 @media (max-height:680px) {
@@ -950,6 +979,19 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .player-voice { width: 20px; height: 20px; margin: 0; accent-color: var(--gong-action) }
 .player-voice-notice { flex-basis: 100%; text-align: center }
 .player-controls .text-btn { color: var(--gong-text); min-height: 44px }
+.mic-help, .mic-status {
+  grid-column: 1 / -1; padding-block: 10px; font-size: .9375rem;
+  line-height: 1.4; text-wrap: pretty; border-top: 1px solid var(--gong-divider);
+}
+.mic-help p { margin-top: 6px }
+.mic-help p + p { color: var(--gong-muted) }
+.mic-help .text-btn { padding: 0; text-decoration: underline; text-underline-offset: .2em }
+.mic-status { padding-block: 6px; font-weight: 650; text-align: center }
+.mic-toggle[aria-expanded=true] { text-decoration: underline; text-underline-offset: .2em }
+.player-voice-options:has(.mic-toggle) .player-playback { flex-basis: 6rem; text-align: center }
+.player-voice-options .mic-toggle { max-width: 6.5rem; text-align: center; line-height: 1.22 }
+.player-controls:has(.mic-help:not([hidden])) .player-next { display: none }
+.bell-player:has(.mic-help:not([hidden])) .player-technique .technique-frame { height: min(16dvh,35vw,10rem) }
 .player-next { padding-block: 12px 6px; border-top: 1px solid var(--gong-divider) }
 .player-next strong { display: block; margin-top: 2px }
 .player-next > span { flex-shrink: 0; max-width: 38%; text-align: end; font-variant-numeric: tabular-nums }
@@ -1019,6 +1061,7 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 }
 @media (max-height: 620px) {
   .workout-player[data-mode="error"] .player-next { display: none }
+  .player-stage .camera-result { font-size: 1rem; line-height: 1.28 }
   .player-technique .technique-description:not(.sr-only) { font-size: .875rem }
   .workout-player:has(.player-technique .technique-description:not(.sr-only)) .player-time { font-size: min(30vw,10dvh) }
   .workout-player:has(.boxing-steps) .player-stage { margin-block: 6px }
@@ -1229,6 +1272,8 @@ body:is([data-view="routines"],[data-view="history"]) .view-title {
 .bell-player .player-command { font-size: min(14vw,7.5dvh,4rem); margin-top: 6px }
 .bell-player .check-prompt { padding-bottom: 12px }
 .bell-player .check-hint { font-size: .9375rem; margin-top: 6px }
+.bell-report { margin-top: 8px; line-height: 1.32; text-wrap: balance; font-variant-numeric: tabular-nums }
+.bell-report strong { display: block; font-size: 1.375rem; font-weight: 750 }
 .bell-player .player-count { font-size: 1.125rem }
 .bell-player .player-controls { gap: 8px; align-self: end; container-type: inline-size }
 .bell-player .player-technique .technique-frame { height: min(25dvh,60vw,16rem) }

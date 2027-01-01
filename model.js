@@ -755,6 +755,30 @@
   const bellEasy=h=>!h.plan.reduced && !bellHard(h) && h.bell.effort<=6 && h.bell.quality==='clean' && h.fit!=='dislike';
   const benchmarkDay=h=>h.plan?.routine===RoundsCatalog.benchmark && h.bell;
 
+  function fullBell(h,task) {
+    return h.plan?.routine===task.id && h.plan.bell?.level===task.level && !h.plan.reduced &&
+      h.bell?.quality==='clean' && h.bell.reps===task.total && validBell(h);
+  }
+  function bestBell(history,task,before) {
+    if (task.probe) return;
+    let best;
+    for (const h of history) if (h.date<before && fullBell(h,task) && (!best || h.bell.ms<best.ms)) best=h.bell;
+    return best;
+  }
+
+  // The split of the fastest full session includes its mandatory pauses.
+  // The current lap and pace drift exclude those pauses.
+  function bellCheckpoint(task,splits,laps,best) {
+    if (task.probe || !splits.length) return;
+    const {rows,delta}=bellPace(task,splits);
+    const last=rows.at(-1);
+    const round=rows.length;
+    const check=laps.slice(0,round).some((lap,i)=>lap && (lap.review.length ||
+      lap.counts.some((parts,j)=>parts.some(n=>n!==task.rows[i][j]))));
+    const diff=best && splits.at(-1)-best.splits[round-1];
+    return {round,ms:last.ms,check,delta:check?undefined:delta,diff:check?undefined:diff};
+  }
+
   // Reserve at the cap is a dosing rule for this app, not an athletic norm.
   // Never trade worse form or higher effort for a faster clock.
   function bellStage(id) {
@@ -1781,6 +1805,92 @@
     return stats;
   }
 
+  // The monthly headline always covers the last 30 days. Changing the plot
+  // window must not move this comparison or write a new diary entry.
+  function fitnessReport(state,days=30,asOf=todayKey()) {
+    if (![30,90,180].includes(days)) days=30;
+    const start=addDays(asOf,1-days), month=addDays(asOf,-29), prior=addDays(month,-30);
+    const history=pastSessions(state||{},addDays(asOf,1)).filter(h=>h.date>=(days===30?prior:start) &&
+      (h.bell || h.results.some(r=>r.sets)));
+    const summary=entries=>({
+      sessions:entries.length,
+      bells:entries.filter(h=>h.bell).length,
+      rounds:entries.reduce((sum,h)=>sum+(h.results.find(r=>r.id==='shadow-boxing')?.sets||0),0),
+      hard:entries.filter(h=>h.bell?h.bell.effort>=8:h.results.some(r=>r.sets && r.effort==='hard')).length,
+    });
+    const monthly={start:month,priorStart:prior,
+      current:summary(history.filter(h=>h.date>=month)),
+      prior:state?.start<=prior ? summary(history.filter(h=>h.date>=prior && h.date<month)) : null};
+    const series={control:[],complex:[],strength:[],pace:[],reaction:[],guard:[]};
+    function record(group,params,date,value,details) {
+      const key=JSON.stringify(params);
+      let line=series[group].find(item=>item.key===key);
+      if (!line) series[group].push(line={key,...params,points:[]});
+      // Multiple tests in a day describe one day, never a trend by themselves.
+      const point={date,value,...details}, i=line.points.findIndex(p=>p.date===date);
+      if (i<0) line.points.push(point);
+      else line.points[i]=point;
+    }
+    const benchmark=globalThis.RoundsCatalog.benchmark;
+    for (const h of history) {
+      const {date,plan:p,bell}=h;
+      if (date<start || !p || p.reduced) continue;
+      if (bell) {
+        const id=p.routine,level=p.bell.level,task=bellTask(id,level);
+        if (!fullBell(h,task)) continue;
+        const {delta}=bellPace(task,bell.splits,bell.roundReps);
+        record(id===benchmark?'control':'complex',{id,level},date,Math.ceil(bell.ms/1000),
+          {effort:bell.effort,delta});
+        continue;
+      }
+      const block=p.blocks.find(b=>b.id==='shadow-boxing');
+      const result=h.results.find(r=>r.id==='shadow-boxing');
+      if (!block || !result?.work || !result.sets) continue;
+      const sets=pairRounds(block,result.sets);
+      if (!sets.length) continue;
+      const params={work:result.work,sets,coach:block.coach||0,focus:block.focus||'',pace:!!block.pace};
+      if (result.pairs?.length===sets.length) {
+        const total=result.pairs.reduce((n,x)=>n+x,0);
+        record('pace',params,date,Math.round(600*total/(sets.length*result.work))/10,{total});
+      }
+      let cues=0,delay=0,returns=0,checks=0;
+      for (const r of result.camera||[]) {
+        if (!sets.includes(r.set) || !validCamera(r,r.set) || r.seen<85 || r.unknown) continue;
+        const count=r.ok+r.guard+r.late+r.order;
+        if (count && r.reaction) {
+          delay+=r.reaction*count;
+          cues+=count;
+        }
+        returns+=r.returns;
+        checks+=r.returns+r.drops;
+      }
+      if (cues) record('reaction',params,date,Math.round(delay/cues/10)/100,{cues});
+      if (checks) record('guard',params,date,Math.round(100*returns/checks),{returns,checks});
+    }
+    for (const test of liftTests(state,asOf)) if (test.date>=start) {
+      for (const row of test.rows) record('strength',{id:row.id},test.date,Math.min(...row.counts));
+    }
+    // A one-set maximum and a timed 45-second effort are different measures.
+    const manual={...state?.liftMaxima,pushup:state?.maxPushups};
+    for (const item of globalThis.RoundsCatalog.items) {
+      const {id}=item,max=manual[id];
+      if ((id==='pushup' || weighted(item)) && validMaximum(max,start,asOf) && !max.measured)
+        record('strength',{id},max.date,max.count,{manual:true});
+    }
+    for (const check of Array.isArray(state?.checks)?state.checks:[]) {
+      if (check?.kind!=='strength' || check.date<start || check.date>asOf || check.quality!=='clean' ||
+          check.version!==checkVersion || !validCheck(check)) continue;
+      for (const [i,r] of check.rounds.entries()) if (i%2===0)
+        record('strength',{id:r.id,work:r.seconds},check.date,r.count);
+    }
+    for (const group of Object.values(series)) {
+      for (const line of group) line.points.sort((a,b)=>a.date.localeCompare(b.date));
+      group.sort((a,b)=>Number(b.points.length>1)-Number(a.points.length>1) ||
+        b.points.at(-1).date.localeCompare(a.points.at(-1).date));
+    }
+    return {days,start,asOf,monthly,series};
+  }
+
   function weekReport(state,asOf=todayKey()) {
     const start=addDays(asOf,-6), priorStart=addDays(start,-7), next=addDays(asOf,1);
     const past=pastSessions(state,next).filter(h=>h.plan?.daily && h.date>=priorStart);
@@ -2325,5 +2435,5 @@
     return stage + '. ' + item.name + '. ' + (instruction ? instruction + ' ' : '') + target + '.';
   }
 
-  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellPace, boxingPace, bellLoad, bellStage, bellFocus, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, validMaximum, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
+  globalThis.RoundsModel = {spokenCount, bellTask, bellProbe, bellRest, bellPace, bestBell, bellCheckpoint, boxingPace, bellLoad, bellStage, bellFocus, validBell, bellMode, bellLimiters, todayKey, addDays, openDiary, startMonth, chooseKind, plan, routinePlan, monthIds, monthSchedule, week, progress, weekReport, fitnessReport, strengthProfile, rampSessions, weighted, liftGoal, maximumValue, validMaximum, testProtocol, liftTestSteps, suggestLiftTest, liftTests, applyLiftTest, validLiftTest, workoutTest, applyWorkoutTest, sessionSeconds, checks, checkVersion, checkSteps, paceTest, pacedCheck, paceScore, pacePassed, paceOpportunities, timedCheck, validCamera, validCheck, checkLevel, lastCheck, workoutPhases, playerPhases, phaseAnnouncement, sideInstruction, roundCountdown, pairCount, paceChanges, paceInstruction, coachRound, coachInstruction, coachSignal, goalOf, pairRounds, maxBoxStep:boxSteps.length, maxDailyCircuits:lineStepSeconds.length};
 })();

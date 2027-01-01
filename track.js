@@ -322,7 +322,8 @@
     const prompts={guard:'coach:guard',order:'coach:react',pace:'coach:steady'};
     const keys=boxing ? Object.values(prompts) : [];
     if (boxing && reportPairs) {
-      for (let i=1;i<=8;i++) keys.push('round:'+i);
+      for (let i=1;i<=8;i++) keys.push('round:'+i,'of:'+i,'lift:'+i);
+      keys.push('lift:total');
       for (let i=1;i<=60;i++) keys.push('pairs:'+i);
     }
     const clips=await preload(weighted && !boxing && speaker(mainBoxing)==='A');
@@ -330,18 +331,31 @@
       for (let i=1;i<=20;i++) keys.push('reps:'+i);
       keys.push('rest','per-side','time:120',...[...clips.keys()].filter(k=>k.startsWith('lift:')));
     }
-    const play=await clipsFor(context,keys,clips,mainBoxing);
+    const play=await clipsFor(context,[...new Set(keys)],clips,mainBoxing);
     let nodes=[];
     function stop() { for (const node of nodes) node.stop(); nodes=[]; }
-    function advise(issue,row) {
+    function schedule(words,seconds) {
+      if (words.reduce((time,key)=>time+play.duration(key)+.12,0)>seconds) return false;
+      stop();
+      let at=context.currentTime;
+      for (const key of words) {
+        nodes.push(play(key,at));
+        at+=play.duration(key)+.12;
+      }
+      return true;
+    }
+    function advise(issue,row,seconds=Infinity,commands=false) {
       stop();
       if (context.state!=='running') return;
-      const at=context.currentTime;
-      if (Object.hasOwn(prompts,issue)) nodes=[play(prompts[issue],at)];
-      else if (reportPairs && issue==='good' && row?.seen>=90 && row.set<=8 && row.pairs && row.pairs<=60) {
-        const round=play('round:'+row.set,at);
-        nodes=[round,play('pairs:'+row.pairs,at+round.buffer.duration+.12)];
+      const tip=Object.hasOwn(prompts,issue)?[prompts[issue]]:[];
+      if (reportPairs && row?.seen>=90 && row.set<=8 && !row.unknown) {
+        const total=row.ok+row.late+row.guard+row.order;
+        if (commands && row.ok>0 && total<=8 &&
+            schedule(['round:'+row.set,'lift:total','lift:'+row.ok,'of:'+total,...tip],seconds)) return;
+        if (!commands && issue==='good' && row.pairs && row.pairs<=60)
+          return schedule(['round:'+row.set,'pairs:'+row.pairs],seconds);
       }
+      if (tip.length) schedule(tip,seconds);
     }
     function number(n) {
       const rest=n%100;
@@ -368,14 +382,7 @@
         }
         if (test) words.push('lift:confirm');
       }
-      if (words.reduce((time,key)=>time+play.duration(key)+.1,0)>seconds) return false;
-      stop();
-      let at=context.currentTime;
-      for (const key of words) {
-        nodes.push(play(key,at));
-        at+=play.duration(key)+.10;
-      }
-      return true;
+      return schedule(words,seconds);
     }
     return {advise,lift,stop};
   }

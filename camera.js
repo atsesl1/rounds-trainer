@@ -584,7 +584,7 @@
       rows.set(row.set,row);
       return row;
     }
-    function rest(row,elapsed,left,spoken=true,reportPairs=false) {
+    function rest(row,elapsed,left,spoken=true,report='') {
       if (closed || !row || spoke || !spoken || !feedback) return;
       if (row.parts) {
         if (row.accepted!==undefined && row.accepted!==lifts.score(row.parts)) return;
@@ -594,7 +594,7 @@
       }
       if (elapsed<9 || left<8) return;
       spoke=true;
-      feedback.advise(boxing.flag(row),reportPairs ? row : null);
+      feedback.advise(boxing.flag(row),report ? row : null,left-5,report==='commands');
     }
     // Keep the calibrated preview and workout recognizer inside the check.
     async function practice() {

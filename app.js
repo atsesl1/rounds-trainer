@@ -16,7 +16,7 @@
   const techniqueRatings = {clean:'Техника сохранилась',uneven:'Иногда сбивался',lost:'Техника ухудшилась'};
   const reserve = {easy:'4+',right:'2–3',hard:'0–1'};
   const fits = {good:'Подходит',lighter:'Хочу легче',dislike:'Не моё'};
-  const views = {backup:['Резервная копия'],sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
+  const views = {form:['Моя форма'],backup:['Резервная копия'],sound:['Проверка голосов'],camera:['Проверка камеры'],'max-test':['Тест максимумов'],'max-results':['Результаты теста'],max:['Мои максимумы'],check:['Проверка нагрузки','clock'],today:['Сегодня','home'],routines:['Программа','calendar'],history:['Дневник','chart'],settings:['Настройки','settings']};
   const paths = {
     home:'<path d="m3 10 9-7 9 7v10H15v-7H9v7H3z"/>',
     chart:'<path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/>',
@@ -1370,7 +1370,11 @@
         '<p class="coach-mixed">В смешанной тренировке голос основного занятия звучит до конца.</p>'+
         '<p class="subtle" role="status">Выбор сохраняется на этом устройстве.</p>'+
         '<button type="button" class="text-btn" hidden>Сохранить ещё раз</button>'+
-      '</section></section>';
+      '</section><details class="sources"><summary>Управление таймером голосом '+icon('down')+'</summary>'+
+      '<p>'+(globalThis.RoundsVoice?.canListen?.()?'В таймере тренировки нажми «Команды», затем «Включить микрофон».':
+        'В этом режиме браузер не поддерживает распознавание речи. Управляй таймером кнопками.')+'</p>'+
+      '<p>В обычной тренировке можно сказать «Пауза», «Продолжай» или «Повтори». В комплексах на время работают «Повтори» и, при выключенной камере, «Круг готов».</p>'+
+      '<p class="subtle">При блокировке экрана и выходе из приложения микрофон отключается. Браузер может отправлять речь на распознавание. «Раунды» не сохраняют звук и текст.</p></details></section>';
     const picker=main.querySelector('.coach-choice');
     function showChoices(mode) {
       picker.querySelector('[data-coach=all]').hidden=mode!=='all';
@@ -2324,11 +2328,131 @@
     }
   }
 
+  const metrics={
+    control:['Bell Basics Five','После первого полного замера с ровной техникой здесь появится время пяти кругов.'],
+    complex:['Рабочие комплексы','Закончи комплекс на время с ровной техникой и подтверди повторы.'],
+    strength:['Силовые максимумы','Внеси свой максимум или запиши результат теста в силовой тренировке.'],
+    pace:['Темп в боксе','Запиши число двоек в обычных раундах боя с тенью.'],
+    reaction:['Отклик на команду','Включи камеру в бою с тенью по командам.'],
+    guard:['Возврат рук в защиту','Включи камеру в бою с тенью. Держи обе руки в кадре.'],
+  };
+  let formDays=30;
+  const formSelection=new Map();
+  function metricLabel(metric,line) {
+    if (metric==='control') return '5 кругов · 150 повторов';
+    if (metric==='complex') return C.bellComplexes[line.id].name+' · '+volumeLabel(line.level);
+    if (metric==='strength') return byId.get(line.id).name+' · '+(line.work?'за '+line.work+' с':'один подход');
+    const focus={guard:'защита',order:'порядок ударов',pace:'темп'}[line.focus];
+    return (line.coach?C.coach.levels[line.coach-1]:'Бой с тенью')+(focus?' · '+focus:'')+
+      (line.pace?' · ускорения':'')+' · '+line.work+' с · раунды '+line.sets.join(', ');
+  }
+  function metricValue(metric,value) {
+    if (metric==='control' || metric==='complex') return clock(value);
+    const unit={strength:' повт.',pace:' пар/мин',reaction:' с',guard:'%'};
+    return value.toLocaleString('ru-RU',{maximumFractionDigits:2})+unit[metric];
+  }
+  function metricNote(metric,point) {
+    if (point.effort) return 'Усилие '+point.effort+'/10'+(point.delta===undefined?'':
+      ' · время '+(metric==='control'?'круга':'на повтор')+' к первому '+(point.delta>0?'+':'')+point.delta+'%');
+    if (metric==='strength') return point.manual?'Введено вручную':'Тест';
+    if (metric==='pace') return M.pairCount(point.total);
+    if (metric==='guard') return point.returns+' из '+point.checks;
+    return point.cues+' '+plural(point.cues,'команда','команды','команд');
+  }
+  function trendPlot(metric,points) {
+    const first=points[0],last=points.at(-1),format=value=>metricValue(metric,value);
+    if (points.length<2) return '<p class="form-solo">'+shortDate(first.date)+' · '+metricNote(metric,first)+'</p>'+
+      '<p class="subtle">Ещё один такой результат в другой день покажет изменение.</p>';
+    const values=points.map(p=>p.value);
+    const lo=Math.min(...values),hi=Math.max(...values);
+    const span=Math.max(hi-lo,hi*.12,metric==='reaction'?0.05:1);
+    const from=Date.parse(first.date),range=Date.parse(last.date)-from;
+    const dots=points.map(p=>[4+292*(Date.parse(p.date)-from)/range,46-72*(p.value-(hi+lo)/2)/span]
+      .map(x=>x.toFixed(2)).join(','));
+    const marks=dots.length<=32?dots:[dots[0],dots.at(-1)];
+    const difference=last.value-first.value;
+    const timed=metric==='control' || metric==='complex';
+    const delta=Math.abs(difference).toLocaleString('ru-RU',{maximumFractionDigits:2});
+    const change=!difference?'Как в начале':timed?'На '+delta+' с '+(difference<0?'быстрее':'медленнее'):
+      (difference>0?'+':'−')+delta+({strength:' повт.',pace:' пар/мин',reaction:' с',guard:' п. п.'}[metric]);
+    const peak=timed || metric==='reaction'?lo:hi;
+    return '<div class="form-caption"><strong>'+change+'</strong><span>Лучший результат · '+format(peak)+'</span></div>'+
+      '<svg class="form-plot" viewBox="0 0 300 92" preserveAspectRatio="none" aria-hidden="true">'+
+      '<path class="form-grid" d="M0 10H300 M0 46H300 M0 82H300"/>'+
+      '<polyline points="'+dots.join(' ')+'"/><path class="form-dots" d="M'+marks.join('h.01 M')+'h.01"/></svg>'+
+      '<div class="form-caption"><span>'+shortDate(first.date)+'</span><span>'+shortDate(last.date)+'</span></div>'+
+      '<details class="sources form-dates"><summary>Значения по дням · '+points.length+' '+icon('down')+'</summary>'+
+      points.slice().reverse().map(p=>'<div class="history-row"><div>'+shortDate(p.date)+
+        '<span class="dose">'+metricNote(metric,p)+'</span></div><strong>'+format(p.value)+'</strong></div>').join('')+'</details>';
+  }
+  function formMetric(metric,lines,open) {
+    const [title,empty]=metrics[metric];
+    if (!lines.length) return '<div class="form-empty"><h3>'+title+'</h3><p class="subtle">'+empty+'</p>'+
+      (metric==='strength'?'<a class="text-btn" href="#max">Мои максимумы '+icon('right')+'</a>':'')+'</div>';
+    const line=lines.find(item=>item.key===formSelection.get(metric)) || lines[0];
+    const {points}=line;
+    const first=points[0],last=points.at(-1),format=point=>metricValue(metric,point.value);
+    const detail={
+      control:'Время с обязательными паузами по минуте. Сравнивай также усилие и темп последнего круга.',
+      complex:'Один и тот же комплекс, вес и объём. Считаем полное время с паузами.',
+      strength:line.work?'Первый подход за '+line.work+' с в проверке нагрузки.':(byId.get(line.id)?.side?
+        'Для каждой даты берём результат более слабой стороны.':'Подтверждённые максимумы за один подход.'),
+      pace:'Подтверждённые двойки за минуту в обычных раундах одинаковой длительности.',
+      reaction:'Среднее время от команды до первого замеченного движения. Чем меньше, тем раньше начат ответ.',
+      guard:'Доля возвратов в защиту среди ударов, после которых камера различила положение рук.',
+    }[metric];
+    const camera=metric==='guard' || metric==='reaction';
+    return '<details class="form-metric" data-metric="'+metric+'" '+(open?'open':'')+'>'+
+      '<summary class="routine-head"><span><strong>'+title+'</strong><span class="dose">'+esc(metricLabel(metric,line))+
+      '</span><span class="form-values">'+(points.length>1?format(first)+' → ':'')+format(last)+'</span></span>'+
+      '<span class="chev">'+icon('down')+'</span></summary>'+
+      (lines.length>1?'<label class="form-choice"><span aria-hidden="true">Выбрать другой вариант '+icon('down')+'</span>'+
+        '<select aria-label="Выбрать другой вариант · '+title+'" data-series="'+metric+'">'+
+        lines.map((item,i)=>'<option value="'+i+'" '+(item===line?'selected':'')+'>'+esc(metricLabel(metric,item))+
+          ' · '+item.points.length+' '+plural(item.points.length,'запись','записи','записей')+'</option>').join('')+'</select></label>':'')+
+      trendPlot(metric,points)+'<p class="subtle">'+detail+
+      (camera?' Только обычные раунды без пропусков камеры при видимости от 85%.':'')+'</p></details>';
+  }
+  function formCharts(report) {
+    const groups=Object.entries(report.series);
+    const expanded=(groups.find(([,lines])=>lines[0]?.points.length>1) || groups.find(([,lines])=>lines.length))?.[0];
+    return '<p class="dose" role="status">'+shortDate(report.start)+' — '+shortDate(report.asOf)+'</p>'+
+      groups.map(([key,lines])=>formMetric(key,lines,expanded===key)).join('');
+  }
+  function formPage() {
+    const report=M.fitnessReport(state,formDays);
+    const {current:c,prior:p}=report.monthly;
+    const count=n=>n+' '+plural(n,'тренировка','тренировки','тренировок');
+    const past=p?'За предыдущие 30 дней '+count(p.sessions)+'. ':'';
+    const bell=report.series.control[0]?.points.filter(r=>r.date>=report.monthly.start);
+    let note='';
+    if (bell?.length>1) {
+      const first=bell[0],last=bell.at(-1);
+      const d=last.value-first.value;
+      note='Bell Basics Five '+(d?'пройден на '+Math.abs(d)+' с '+(d<0?'быстрее':'медленнее'):'пройден за то же время')+
+        '. Усилие '+(first.effort===last.effort?'осталось '+last.effort:
+          (first.effort>last.effort?'снизилось':'выросло')+' с '+first.effort+' до '+last.effort)+' из 10.';
+    } else if (c.sessions) {
+      note=c.hard?'С высокой нагрузкой '+c.hard+' из '+c.sessions+'. Сюда входят усилие от 8 из 10 и отметка «Тяжело».':
+        'Ни разу не отмечено усилие от 8 из 10 или «Тяжело».';
+    } else note='Запиши результат занятия, чтобы увидеть первый итог.';
+    return '<div class="section-line"><h1 class="view-title">Моя форма</h1><a class="text-btn" href="#history">'+icon('left')+'Дневник</a></div>'+
+      '<section class="form-month"><h2>'+(c.sessions?count(c.sessions)+' за 30 дней':'За 30 дней пока нет тренировок')+'</h2>'+
+      (c.bells||c.rounds?'<p>'+[c.bells&&c.bells+' '+plural(c.bells,'комплекс','комплекса','комплексов')+' с гирями',
+        c.rounds&&c.rounds+' '+plural(c.rounds,'раунд','раунда','раундов')+' боя с тенью'].filter(Boolean).join(' · ')+'</p>':'')+
+      '<p class="subtle">'+past+note+'</p>'+
+      (c.sessions?'':'<a class="text-btn" href="#today">К плану на сегодня '+icon('right')+'</a>')+'</section>'+
+      '<section class="form-trends"><h2>Динамика</h2><div class="check-picker" role="group" aria-label="Период для графиков">'+
+      [30,90,180].map(n=>'<button type="button" data-days="'+n+'" aria-pressed="'+(formDays===n)+'">'+n+' дней</button>').join('')+
+      '</div><div id="form-charts">'+formCharts(report)+'</div></section>';
+  }
+
   function historyPage() {
     const history = (state?.history || []).filter(h=>h.date<=localToday()).sort((a,b)=>b.date.localeCompare(a.date));
     const checks = trialHistory(M.liftTests(state))+checkHistory();
     const week=currentMonth(state) ? weeklyPanel(M.weekReport(state)) : '';
-    const head = '<div class="page-head"><h1 class="view-title">Дневник</h1>'+bellReview(history)+week+checkLink('next')+checks+'</div>';
+    const head = '<div class="page-head"><div class="section-line"><h1 class="view-title">Дневник</h1>'+
+      '<a class="text-btn" href="#form">'+icon('chart')+'Моя форма'+icon('right')+'</a></div>'+bellReview(history)+week+checkLink('next')+checks+'</div>';
     if (!history.length) return head+(checks?copyControls():'')+'<div class="empty-state"><h2>Пока нет тренировок</h2><p>После занятия нажми «Записать результат». Здесь появятся повторы, время и твоя оценка нагрузки.</p><button class="button" type="button" data-action="today">К плану на сегодня '+icon('arrow')+'</button></div>';
     const movements=h=>h.bell?bellTask(h.plan).moves:h.results.map(r=>r.id).concat(h.plan?.measuredLift?.id || []);
     const used = new Set(history.flatMap(movements));
@@ -2542,7 +2666,7 @@
   }
   function nav() {
     document.body.dataset.view = view;
-    const html = Object.entries(views).filter(([v])=>['today','routines','history'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===view?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
+    const html = Object.entries(views).filter(([v])=>['today','routines','history'].includes(v)).map(([v,[label,symbol]])=>'<button type="button" data-view="'+v+'" '+(v===(view==='form'?'history':view)?'aria-current="page"':'')+'>'+icon(symbol)+'<span>'+label+'</span></button>').join('');
     for (const n of document.querySelectorAll('.primary-nav,.mobile-nav')) n.innerHTML=html;
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor;
     const settings = document.querySelector('.settings-link');
@@ -2578,7 +2702,7 @@
       return;
     }
     const warning=storageIssue?'<p role="alert" class="status-box">'+esc(storageIssue)+'</p>':'';
-    main.innerHTML=warning+(view==='max-test'||view==='max-results'?trialPage():view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():recording?recordPage():todayPage());
+    main.innerHTML=warning+(view==='max-test'||view==='max-results'?trialPage():view==='max'?maximumPage():view==='check'?checkPage():view==='settings'?settingsPage():view==='routines'?routinesPage():view==='history'?historyPage():view==='form'?formPage():recording?recordPage():todayPage());
     document.title=(recording?'Результат занятия':views[view][0])+' · Раунды';
     if (recording && liftRows?.length) main.querySelectorAll('.result-row').forEach(reviewSets);
     if (focus) { main.focus({preventScroll:true}); window.scrollTo(0,0); }
@@ -2635,6 +2759,12 @@
     if (!button || button.disabled) return;
     if (button.dataset.demo) { togglePlanDemo(button); return; }
     if(button.dataset.view) { go(button.dataset.view); return; }
+    if (button.dataset.days && view==='form') {
+      formDays=Number(button.dataset.days);
+      for (const b of main.querySelectorAll('[data-days]')) b.setAttribute('aria-pressed',String(b===button));
+      main.querySelector('#form-charts').innerHTML=formCharts(M.fitnessReport(state,formDays));
+      return;
+    }
     if(button.dataset.day || button.dataset.openDate) {
       activeDay=button.dataset.day || button.dataset.openDate;
       recording=false;
@@ -2730,7 +2860,7 @@
       const run=camera=>RoundsPlayer.bellWorkout(task,sound,result=>{
         bellDraft=result;
         beginRecording(p);
-      },camera);
+      },camera,p.reduced?undefined:M.bestBell(state.history,task,p.date));
       if (main.querySelector('.camera-toggle[aria-checked=true]'))
         RoundsCamera.setup('Начать разминку',run,moves,null,sound);
       else run();
@@ -2792,6 +2922,16 @@
     else if (Object.hasOwn(views,a)) go(a);
   });
   document.addEventListener('change',e=>{
+    if (e.target.matches('[data-series]') && view==='form') {
+      const metric=e.target.dataset.series;
+      const lines=M.fitnessReport(state,formDays).series[metric];
+      const line=lines[e.target.selectedIndex];
+      if (!line) return render();
+      formSelection.set(metric,line.key);
+      e.target.closest('.form-metric').outerHTML=formMetric(metric,lines,true);
+      main.querySelector('[data-series="'+metric+'"]').focus({preventScroll:true});
+      return;
+    }
     if (e.target.matches('#bell-path,#bell-tier')) {
       closePlanDemo();
       const path=main.querySelector('#bell-path').value,tier=main.querySelector('#bell-tier').value;
